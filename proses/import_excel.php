@@ -147,6 +147,8 @@ if (!in_array($ekstensi, ['xlsx', 'xls', 'csv'], true)) {
 $batchId = null;
 
 try {
+    @set_time_limit(300);
+
     $stmt = $pdo->prepare("
         INSERT INTO import_batches
             (nama_file, jumlah_baris, status, catatan)
@@ -185,7 +187,7 @@ try {
         'luas_aktif' => ['luasaktif'],
         'luas_hasil' => ['luashasil'],
         'kode_aktivitas' => ['kodeaktifitas', 'kodeaktivitas'],
-        'grp_lvl_03' => ['grplvl03'],
+        'grp_lvl_03' => ['grplvl03', 'desclvl03'],
         'grp_lvl_04' => ['grplvl04'],
         'deskripsi_bahan' => ['deskripsibahanalatlainlain', 'deskripsibahanalat'],
         'hasil_efektif' => ['hasilefektif'],
@@ -202,6 +204,13 @@ try {
         'resource_uom' => ['resourcebahanalatuom']
     ];
 
+    $kolomOpsional = [
+        'grp_lvl_03',
+        'grp_lvl_04',
+        'index_biaya_hasil',
+        'index_resource_qty',
+    ];
+
     $posisi = [];
 
     foreach ($kolom as $namaKolom => $alias) {
@@ -212,7 +221,7 @@ try {
             }
         }
 
-        if (!isset($posisi[$namaKolom])) {
+        if (!isset($posisi[$namaKolom]) && !in_array($namaKolom, $kolomOpsional, true)) {
             throw new RuntimeException(
                 "Kolom wajib tidak ditemukan: {$namaKolom}. " .
                 'Periksa nama header pada baris pertama Excel.'
@@ -233,8 +242,9 @@ try {
         $record = [];
         $semuaKosong = true;
 
-        foreach ($posisi as $namaKolom => $colIdx) {
-            $nilai = $barisArr[$colIdx] ?? null;
+        foreach ($kolom as $namaKolom => $_) {
+            $colIdx = $posisi[$namaKolom] ?? null;
+            $nilai = ($colIdx !== null) ? ($barisArr[$colIdx] ?? null) : null;
             if ($nilai !== null && trim((string) $nilai) !== '') {
                 $semuaKosong = false;
             }
@@ -333,11 +343,10 @@ try {
     ");
     $updateBatch->execute([$tanggalAwal, $tanggalAkhir, $batchId]);
 
-    $cekHashAda = $pdo->prepare("
-        SELECT 1
+    $cekHashMax = $pdo->prepare("
+        SELECT COALESCE(MAX(hash_occurrence), 0)
         FROM sap_records
         WHERE source_hash = ?
-        LIMIT 1
     ");
 
     $simpanAktivitas = $pdo->prepare("
@@ -377,24 +386,17 @@ try {
 
     $jumlahBaru = 0;
     $jumlahDuplikat = 0;
-    $hashTerlihat = [];
+    $hashCounter = [];
 
     foreach ($data as $record) {
         $hash = $record['_hash'];
 
-        if (isset($hashTerlihat[$hash])) {
-            $jumlahDuplikat++;
-            continue;
+        if (!isset($hashCounter[$hash])) {
+            $cekHashMax->execute([$hash]);
+            $hashCounter[$hash] = (int) $cekHashMax->fetchColumn();
         }
-
-        $cekHashAda->execute([$hash]);
-        if ($cekHashAda->fetchColumn()) {
-            $hashTerlihat[$hash] = true;
-            $jumlahDuplikat++;
-            continue;
-        }
-
-        $hashTerlihat[$hash] = true;
+        $hashCounter[$hash]++;
+        $occurrence = $hashCounter[$hash];
 
         $activityKey = hash(
             'sha256',
@@ -439,7 +441,7 @@ try {
             $record['kode_aktivitas'],
             $record['_nomor_baris'],
             $hash,
-            1
+            $occurrence
         ]);
 
         $jumlahBaru++;
