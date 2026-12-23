@@ -144,6 +144,29 @@ if (!in_array($ekstensi, ['xlsx', 'xls', 'csv'], true)) {
     kembali('gagal', 'Format file harus XLSX, XLS, atau CSV.');
 }
 
+$fileHash = hash_file('sha256', $file['tmp_name']);
+if ($fileHash === false) {
+    kembali('gagal', 'Gagal menghitung hash file.');
+}
+
+$cekBatchSama = $pdo->prepare("
+    SELECT id, tanggal_impor
+    FROM import_batches
+    WHERE file_hash = ?
+      AND status IN ('berhasil', 'diproses')
+    ORDER BY id DESC
+    LIMIT 1
+");
+$cekBatchSama->execute([$fileHash]);
+$batchSama = $cekBatchSama->fetch();
+
+if ($batchSama) {
+    kembali(
+        'gagal',
+        "File yang sama persis sudah pernah diimpor (Batch #{$batchSama['id']} pada {$batchSama['tanggal_impor']}). Impor dibatalkan agar tidak duplikat."
+    );
+}
+
 $batchId = null;
 
 try {
@@ -151,10 +174,10 @@ try {
 
     $stmt = $pdo->prepare("
         INSERT INTO import_batches
-            (nama_file, jumlah_baris, status, catatan)
-        VALUES (?, 0, 'diproses', 'Impor sedang diproses.')
+            (nama_file, file_hash, jumlah_baris, status, catatan)
+        VALUES (?, ?, 0, 'diproses', 'Impor sedang diproses.')
     ");
-    $stmt->execute([$namaAsli]);
+    $stmt->execute([$namaAsli, $fileHash]);
     $batchId = (int) $pdo->lastInsertId();
 
     $reader = IOFactory::createReaderForFile($file['tmp_name']);
