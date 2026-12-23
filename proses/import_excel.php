@@ -1,0 +1,496 @@
+<?php
+require dirname(__DIR__) . '/config/database.php';
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
+
+function kembali(string $status, string $pesan): never
+{
+    header(
+        'Location: ../import.php?status=' . urlencode($status) .
+        '&pesan=' . urlencode($pesan)
+    );
+    exit;
+}
+
+function teks(mixed $nilai): string
+{
+    if ($nilai === null) {
+        return '';
+    }
+
+    return trim((string) $nilai);
+}
+
+function normalHeader(string $nilai): string
+{
+    return strtolower(
+        (string) preg_replace('/[^a-zA-Z0-9]/', '', $nilai)
+    );
+}
+
+function tanggalSAP(mixed $nilai): ?string
+{
+    if ($nilai === null) {
+        return null;
+    }
+
+    if (is_numeric($nilai)) {
+        $num = (float) $nilai;
+        if ($num > 20000 && $num < 80000) {
+            return ExcelDate::excelToDateTimeObject($num)->format('Y-m-d');
+        }
+    }
+
+    $str = trim((string) $nilai);
+    if ($str === '' || $str === '-' || $str === '0000-00-00') {
+        return null;
+    }
+
+    foreach (['d/m/Y', 'd-m-Y', 'Y-m-d', 'm/d/Y', 'd.m.Y', 'Y/m/d'] as $format) {
+        $tanggal = DateTime::createFromFormat('!' . $format, $str);
+        $errors = DateTime::getLastErrors();
+
+        if (
+            $tanggal !== false &&
+            ($errors === false ||
+                ($errors['warning_count'] === 0 &&
+                 $errors['error_count'] === 0)) &&
+            $tanggal->format($format) === $str
+        ) {
+            return $tanggal->format('Y-m-d');
+        }
+    }
+
+    $ts = strtotime($str);
+    if ($ts !== false) {
+        return date('Y-m-d', $ts);
+    }
+
+    throw new RuntimeException(
+        "Format tanggal tidak dikenali: {$str}"
+    );
+}
+
+function angkaSAP(mixed $nilai): ?string
+{
+    if ($nilai === null) {
+        return null;
+    }
+
+    if (is_int($nilai) || is_float($nilai)) {
+        return (string) $nilai;
+    }
+
+    $str = trim((string) $nilai);
+    if ($str === '' || $str === '-') {
+        return null;
+    }
+
+    $str = str_replace(["\xc2\xa0", ' '], '', $str);
+
+    if (str_contains($str, ',') && str_contains($str, '.')) {
+        if (strrpos($str, ',') > strrpos($str, '.')) {
+            $str = str_replace('.', '', $str);
+            $str = str_replace(',', '.', $str);
+        } else {
+            $str = str_replace(',', '', $str);
+        }
+    } elseif (str_contains($str, ',')) {
+        $str = str_replace(',', '.', $str);
+    }
+
+    if (!is_numeric($str)) {
+        throw new RuntimeException(
+            "Nilai angka tidak valid: {$str}"
+        );
+    }
+
+    return $str;
+}
+
+function desimalKanonik(?string $nilai): string
+{
+    if ($nilai === null || $nilai === '') {
+        return '';
+    }
+
+    $angka = number_format((float) $nilai, 10, '.', '');
+    return rtrim(rtrim($angka, '0'), '.') ?: '0';
+}
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    kembali('gagal', 'Metode permintaan tidak valid.');
+}
+
+if (
+    !isset($_FILES['file_excel']) ||
+    $_FILES['file_excel']['error'] !== UPLOAD_ERR_OK
+) {
+    kembali('gagal', 'File gagal diunggah. Periksa ukuran dan pilih file kembali.');
+}
+
+$file = $_FILES['file_excel'];
+
+if ($file['size'] <= 0 || $file['size'] > 20 * 1024 * 1024) {
+    kembali('gagal', 'Ukuran file harus lebih dari 0 dan maksimal 20 MB.');
+}
+
+$namaAsli = basename($file['name']);
+$ekstensi = strtolower(pathinfo($namaAsli, PATHINFO_EXTENSION));
+
+if (!in_array($ekstensi, ['xlsx', 'xls', 'csv'], true)) {
+    kembali('gagal', 'Format file harus XLSX, XLS, atau CSV.');
+}
+
+$batchId = null;
+
+try {
+    $stmt = $pdo->prepare("
+        INSERT INTO import_batches
+            (nama_file, jumlah_baris, status, catatan)
+        VALUES (?, 0, 'diproses', 'Impor sedang diproses.')
+    ");
+    $stmt->execute([$namaAsli]);
+    $batchId = (int) $pdo->lastInsertId();
+
+    $reader = IOFactory::createReaderForFile($file['tmp_name']);
+    $reader->setReadDataOnly(true);
+    $spreadsheet = $reader->load($file['tmp_name']);
+    $sheet = $spreadsheet->getActiveSheet();
+
+    $semuaBarisSheet = $sheet->toArray(null, false, false, false);
+    if (empty($semuaBarisSheet)) {
+        throw new RuntimeException('File Excel kosong.');
+    }
+
+    $headerRow = $semuaBarisSheet[0] ?? [];
+    $headerIndex = [];
+
+    foreach ($headerRow as $i => $header) {
+        $key = normalHeader(teks($header));
+        if ($key !== '') {
+            $headerIndex[$key] = $i;
+        }
+    }
+
+    $kolom = [
+        'wilayah' => ['wilayah'],
+        'lokasi' => ['lokasi'],
+        'status_tanaman' => ['statustanaman'],
+        'deskripsi' => ['deskripsi'],
+        'kode_bahan' => ['kodebahanalatlainlain', 'kodebahanalat'],
+        'tanggal_realisasi' => ['tanggalrealisasi'],
+        'luas_aktif' => ['luasaktif'],
+        'luas_hasil' => ['luashasil'],
+        'kode_aktivitas' => ['kodeaktifitas', 'kodeaktivitas'],
+        'grp_lvl_03' => ['grplvl03'],
+        'grp_lvl_04' => ['grplvl04'],
+        'deskripsi_bahan' => ['deskripsibahanalatlainlain', 'deskripsibahanalat'],
+        'hasil_efektif' => ['hasilefektif'],
+        'index_biaya_hasil' => [
+            'indexbiayahasileffectif',
+            'indexbiayahasilefektif'
+        ],
+        'index_resource_qty' => [
+            'indexresourceqtyhasileffektif',
+            'indexresourceqtyhasilefektif'
+        ],
+        'luas' => ['luas'],
+        'resource_bahan_alat' => ['resourcebahanalat'],
+        'resource_uom' => ['resourcebahanalatuom']
+    ];
+
+    $posisi = [];
+
+    foreach ($kolom as $namaKolom => $alias) {
+        foreach ($alias as $calon) {
+            if (isset($headerIndex[$calon])) {
+                $posisi[$namaKolom] = $headerIndex[$calon];
+                break;
+            }
+        }
+
+        if (!isset($posisi[$namaKolom])) {
+            throw new RuntimeException(
+                "Kolom wajib tidak ditemukan: {$namaKolom}. " .
+                'Periksa nama header pada baris pertama Excel.'
+            );
+        }
+    }
+
+    $data = [];
+    $jumlahSumber = 0;
+    $tanggalValid = [];
+
+    foreach ($semuaBarisSheet as $idxRow => $barisArr) {
+        if ($idxRow === 0) {
+            continue;
+        }
+        $nomorBarisExcel = $idxRow + 1;
+
+        $record = [];
+        $semuaKosong = true;
+
+        foreach ($posisi as $namaKolom => $colIdx) {
+            $nilai = $barisArr[$colIdx] ?? null;
+            if ($nilai !== null && trim((string) $nilai) !== '') {
+                $semuaKosong = false;
+            }
+            $record[$namaKolom] = $nilai;
+        }
+
+        if ($semuaKosong) {
+            continue;
+        }
+
+        if (
+            trim((string) ($record['wilayah'] ?? '')) === '' &&
+            trim((string) ($record['lokasi'] ?? '')) === '' &&
+            trim((string) ($record['kode_aktivitas'] ?? '')) === ''
+        ) {
+            continue;
+        }
+
+        $jumlahSumber++;
+
+        $record['wilayah'] = teks($record['wilayah']);
+        $record['lokasi'] = teks($record['lokasi']);
+        $record['status_tanaman'] = teks($record['status_tanaman']);
+        $record['deskripsi'] = mb_substr(teks($record['deskripsi']), 0, 255);
+        $record['kode_bahan'] = teks($record['kode_bahan']);
+        $record['kode_aktivitas'] = teks($record['kode_aktivitas']);
+        $record['grp_lvl_03'] = teks($record['grp_lvl_03']);
+        $record['grp_lvl_04'] = teks($record['grp_lvl_04']);
+        $record['deskripsi_bahan'] = mb_substr(teks($record['deskripsi_bahan']), 0, 255);
+        $record['resource_bahan_alat'] = mb_substr(teks($record['resource_bahan_alat']), 0, 255);
+        $record['resource_uom'] = mb_substr(teks($record['resource_uom']), 0, 50);
+
+        if (
+            $record['wilayah'] === '' ||
+            $record['lokasi'] === '' ||
+            $record['kode_aktivitas'] === ''
+        ) {
+            throw new RuntimeException(
+                "Wilayah, Lokasi, atau Kode Aktivitas kosong pada baris Excel {$nomorBarisExcel}."
+            );
+        }
+
+        $record['tanggal_realisasi'] = tanggalSAP($record['tanggal_realisasi']);
+
+        foreach (
+            ['luas_aktif', 'luas_hasil', 'hasil_efektif',
+             'index_biaya_hasil', 'index_resource_qty', 'luas']
+            as $namaAngka
+        ) {
+            $record[$namaAngka] = angkaSAP($record[$namaAngka]);
+        }
+
+        if ($record['tanggal_realisasi'] !== null) {
+            $tanggalValid[] = $record['tanggal_realisasi'];
+        }
+
+        $identitas = [];
+        foreach ($kolom as $namaKolom => $_) {
+            $nilai = $record[$namaKolom];
+            if ($namaKolom === 'tanggal_realisasi') {
+                $identitas[] = $nilai ?? '';
+            } elseif (in_array(
+                $namaKolom,
+                ['luas_aktif', 'luas_hasil', 'hasil_efektif',
+                 'index_biaya_hasil', 'index_resource_qty', 'luas'],
+                true
+            )) {
+                $identitas[] = desimalKanonik($nilai);
+            } else {
+                $identitas[] = trim((string) ($nilai ?? ''));
+            }
+        }
+
+        $record['_hash'] = hash(
+            'sha256',
+            json_encode($identitas, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+        );
+        $record['_nomor_baris'] = $nomorBarisExcel;
+
+        $data[] = $record;
+    }
+
+    if ($jumlahSumber === 0) {
+        throw new RuntimeException('File tidak berisi baris data.');
+    }
+
+    $tanggalAwal = $tanggalValid ? min($tanggalValid) : null;
+    $tanggalAkhir = $tanggalValid ? max($tanggalValid) : null;
+
+    $pdo->beginTransaction();
+
+    $updateBatch = $pdo->prepare("
+        UPDATE import_batches
+        SET tanggal_awal = ?, tanggal_akhir = ?
+        WHERE id = ?
+    ");
+    $updateBatch->execute([$tanggalAwal, $tanggalAkhir, $batchId]);
+
+    $cekHashAda = $pdo->prepare("
+        SELECT 1
+        FROM sap_records
+        WHERE source_hash = ?
+        LIMIT 1
+    ");
+
+    $simpanAktivitas = $pdo->prepare("
+        INSERT INTO activities
+            (activity_key, wilayah, lokasi, status_tanaman,
+             deskripsi, kode_aktivitas, tanggal_realisasi)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE
+            id = LAST_INSERT_ID(id),
+            status_tanaman = VALUES(status_tanaman),
+            deskripsi = VALUES(deskripsi),
+            tanggal_realisasi = CASE
+                WHEN VALUES(tanggal_realisasi) IS NULL
+                    THEN tanggal_realisasi
+                WHEN tanggal_realisasi IS NULL
+                    OR VALUES(tanggal_realisasi) > tanggal_realisasi
+                    THEN VALUES(tanggal_realisasi)
+                ELSE tanggal_realisasi
+            END
+    ");
+
+    $simpanSAP = $pdo->prepare("
+        INSERT INTO sap_records (
+            activity_id, import_batch_id, nomor_baris,
+            kode_bahan, tanggal_realisasi, luas_aktif, luas_hasil,
+            grp_lvl_03, grp_lvl_04, deskripsi_bahan, hasil_efektif,
+            index_biaya_hasil, index_resource_qty, luas,
+            resource_bahan_alat, resource_uom,
+            wilayah, lokasi, status_tanaman, deskripsi,
+            kode_aktivitas, nomor_baris_sumber,
+            source_hash, hash_occurrence
+        ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?
+        )
+    ");
+
+    $jumlahBaru = 0;
+    $jumlahDuplikat = 0;
+    $hashTerlihat = [];
+
+    foreach ($data as $record) {
+        $hash = $record['_hash'];
+
+        if (isset($hashTerlihat[$hash])) {
+            $jumlahDuplikat++;
+            continue;
+        }
+
+        $cekHashAda->execute([$hash]);
+        if ($cekHashAda->fetchColumn()) {
+            $hashTerlihat[$hash] = true;
+            $jumlahDuplikat++;
+            continue;
+        }
+
+        $hashTerlihat[$hash] = true;
+
+        $activityKey = hash(
+            'sha256',
+            $record['wilayah'] . '|' .
+            $record['lokasi'] . '|' .
+            $record['kode_aktivitas']
+        );
+
+        $simpanAktivitas->execute([
+            $activityKey,
+            $record['wilayah'],
+            $record['lokasi'],
+            $record['status_tanaman'] ?: null,
+            $record['deskripsi'] ?: null,
+            $record['kode_aktivitas'],
+            $record['tanggal_realisasi']
+        ]);
+
+        $activityId = (int) $pdo->lastInsertId();
+
+        $simpanSAP->execute([
+            $activityId,
+            $batchId,
+            $record['_nomor_baris'],
+            $record['kode_bahan'] ?: null,
+            $record['tanggal_realisasi'],
+            $record['luas_aktif'],
+            $record['luas_hasil'],
+            $record['grp_lvl_03'] ?: null,
+            $record['grp_lvl_04'] ?: null,
+            $record['deskripsi_bahan'] ?: null,
+            $record['hasil_efektif'],
+            $record['index_biaya_hasil'],
+            $record['index_resource_qty'],
+            $record['luas'],
+            $record['resource_bahan_alat'] ?: null,
+            $record['resource_uom'] ?: null,
+            $record['wilayah'],
+            $record['lokasi'],
+            $record['status_tanaman'] ?: null,
+            $record['deskripsi'] ?: null,
+            $record['kode_aktivitas'],
+            $record['_nomor_baris'],
+            $hash,
+            1
+        ]);
+
+        $jumlahBaru++;
+    }
+
+    $pdo->commit();
+
+    $catatan = "Baris sumber: {$jumlahSumber}; " .
+        "tersimpan baru: {$jumlahBaru}; " .
+        "duplikat dilewati: {$jumlahDuplikat}.";
+
+    $selesai = $pdo->prepare("
+        UPDATE import_batches
+        SET jumlah_baris = ?, status = 'berhasil', catatan = ?
+        WHERE id = ?
+    ");
+    $selesai->execute([$jumlahBaru, $catatan, $batchId]);
+
+    $spreadsheet->disconnectWorksheets();
+    unset($spreadsheet);
+
+    kembali(
+        'berhasil',
+        "Impor selesai. {$catatan}"
+    );
+
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+
+    error_log('Impor SAP gagal: ' . $e->getMessage());
+
+    if ($batchId !== null) {
+        try {
+            $gagal = $pdo->prepare("
+                UPDATE import_batches
+                SET status = 'gagal', catatan = ?
+                WHERE id = ?
+            ");
+            $gagal->execute([
+                mb_substr($e->getMessage(), 0, 5000),
+                $batchId
+            ]);
+        } catch (Throwable $abaikan) {
+            error_log('Gagal memperbarui status batch: ' . $abaikan->getMessage());
+        }
+    }
+
+    kembali(
+        'gagal',
+        'Impor gagal: ' . $e->getMessage()
+    );
+}

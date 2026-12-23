@@ -1,0 +1,721 @@
+<?php
+require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/includes/layout.php';
+
+if (!function_exists('h')) {
+    function h($value): string {
+        return htmlspecialchars((string) ($value ?? ''), ENT_QUOTES, 'UTF-8');
+    }
+}
+
+if (!function_exists('tanggalTampil')) {
+    function tanggalTampil($tanggal): string {
+        if (!$tanggal || $tanggal === '0000-00-00') {
+            return '-';
+        }
+        $ts = strtotime((string) $tanggal);
+        return $ts !== false ? date('d-m-Y', $ts) : '-';
+    }
+}
+
+function formatRentangTanggal(?string $tglAwal, ?string $tglAkhir, ?string $tglFallback): string {
+    $awalStr = tanggalTampil($tglAwal);
+    $akhirStr = tanggalTampil($tglAkhir);
+    $fbStr = tanggalTampil($tglFallback);
+
+    if ($awalStr !== '-' && $akhirStr !== '-') {
+        return $awalStr === $akhirStr ? $awalStr : ($awalStr . ' – ' . $akhirStr);
+    }
+    if ($akhirStr !== '-') {
+        return $akhirStr;
+    }
+    if ($awalStr !== '-') {
+        return $awalStr;
+    }
+    return $fbStr;
+}
+
+function muTableExists(PDO $pdo, string $table): bool {
+    $stmt = $pdo->prepare("
+        SELECT COUNT(*) FROM information_schema.tables
+        WHERE table_schema = DATABASE() AND table_name = ?
+    ");
+    $stmt->execute([$table]);
+    return (int) $stmt->fetchColumn() > 0;
+}
+
+function normLokasiKode(string $lok): string {
+    return strtoupper(preg_replace('/\s+/', ' ', trim($lok)) ?? '');
+}
+
+$cari           = trim($_GET['cari'] ?? '');
+$wilayahDipilih = trim($_GET['wilayah'] ?? '');
+$tanggalMulai   = trim($_GET['mulai'] ?? '');
+$tanggalAkhir   = trim($_GET['akhir'] ?? '');
+
+$defaultUrut = ($tanggalMulai !== '' || $tanggalAkhir !== '') ? 'asc' : 'desc';
+$urutInput   = strtolower(trim($_GET['urut'] ?? $defaultUrut));
+$arahUrut    = ($urutInput === 'asc') ? 'ASC' : 'DESC';
+
+$halaman = max(1, (int) ($_GET['halaman'] ?? 1));
+$batas   = 20;
+$offset  = ($halaman - 1) * $batas;
+
+// Deteksi role & jabatan user login secara aman
+$userLogin = $_SESSION['user_login'] ?? [];
+$roleRaw   = strtolower(trim((string) (is_array($userLogin) ? ($userLogin['role'] ?? '') : '')));
+$jabatanRaw = strtolower(trim((string) (is_array($userLogin) ? ($userLogin['jabatan'] ?? '') : '')));
+
+$isKasbun = ($roleRaw === 'kasbun') || ($roleRaw === '' && strpos($jabatanRaw, 'kasbun') !== false);
+$isKawil  = !$isKasbun && (
+    in_array($roleRaw, ['kawil', 'admin', 'superuser'], true) ||
+    $roleRaw === '' ||
+    strpos($jabatanRaw, 'kawil') !== false ||
+    strpos($jabatanRaw, 'admin') !== false
+);
+
+// Ambil daftar lokasi khusus kasbun jika user adalah kasbun
+$lokasiKasbun = [];
+$kasbunTanpaLokasi = false;
+
+if ($isKasbun) {
+    $rawLokasi = [];
+    if (is_array($userLogin)) {
+        foreach (['lokasi_diizinkan', 'lokasi', 'daftar_lokasi', 'wilayah_lokasi'] as $k) {
+            if (!empty($userLogin[$k])) {
+                $rawLokasi = $userLogin[$k];
+                break;
+            }
+        }
+    }
+
+    if (is_string($rawLokasi)) {
+        $rawLokasi = array_filter(
+            array_map('trim', explode(',', $rawLokasi)),
+            static fn($v) => $v !== ''
+        );
+    }
+
+    if (is_array($rawLokasi)) {
+        foreach ($rawLokasi as $lok) {
+            $kode = normLokasiKode((string) $lok);
+            if ($kode !== '') {
+                $lokasiKasbun[$kode] = $kode;
+            }
+        }
+    }
+    $lokasiKasbun = array_values($lokasiKasbun);
+
+    if (empty($lokasiKasbun)) {
+        $kasbunTanpaLokasi = true;
+    }
+}
+
+$daftarWilayah = $pdo->query(
+    "SELECT DISTINCT wilayah
+     FROM activities
+     WHERE wilayah IS NOT NULL AND wilayah <> ''
+     ORDER BY wilayah"
+)->fetchAll(PDO::FETCH_COLUMN);
+
+$kasbunDipilih = trim((string) ($_GET['kasbun'] ?? ''));
+$daftarKasbun = [];
+$lokasiKasbunFilter = [];
+$namaKasbunTerpilih = '';
+
+try {
+    $hasKasbun = muTableExists($pdo, 'kasbun');
+    $hasKasbunLok = muTableExists($pdo, 'kasbun_lokasi');
+    $hasUserLok = muTableExists($pdo, 'user_lokasi');
+    $hasUsers = muTableExists($pdo, 'users');
+
+    if (!$isKasbun) {
+        $mapKasbun = [];
+
+        if ($hasKasbun) {
+            $rowsK = $pdo->query("
+                SELECT id, kode_kasbun, nama_kasbun, user_id
+                FROM kasbun
+                ORDER BY id ASC
+            ")->fetchAll(PDO::FETCH_ASSOC);
+
+            $usersById = [];
+            $usersByUsername = [];
+            if ($hasUsers) {
+                foreach ($pdo->query("SELECT id, username, nama_lengkap, role FROM users")->fetchAll(PDO::FETCH_ASSOC) as $ur) {
+                    $usersById[(int) $ur['id']] = $ur;
+                    $usersByUsername[strtolower(trim((string) $ur['username']))] = $ur;
+                }
+            }
+
+            foreach ($rowsK as $rk) {
+                $kid = (int) $rk['id'];
+                $uid = (int) ($rk['user_id'] ?? 0);
+                $kode = strtoupper(trim((string) ($rk['kode_kasbun'] ?? '')));
+                $uRow = $uid > 0 ? ($usersById[$uid] ?? null) : null;
+
+                if (!$uRow && preg_match('/^KASBUN_(\d+)$/', $kode, $m)) {
+                    $uRow = $usersByUsername['kasbun' . $m[1]] ?? null;
+                }
+
+                $nama = trim((string) ($uRow['nama_lengkap'] ?? ''));
+                if ($nama === '') {
+                    $nama = trim((string) ($rk['nama_kasbun'] ?? ''));
+                }
+                if ($nama === '') {
+                    $nama = $kode !== '' ? $kode : ('Kasbun #' . $kid);
+                }
+
+                $key = 'k_' . $kid;
+                $mapKasbun[$key] = [
+                    'key' => $key,
+                    'kasbun_id' => $kid,
+                    'user_id' => $uid > 0 ? $uid : (int) ($uRow['id'] ?? 0),
+                    'kode_kasbun' => $kode,
+                    'username' => (string) ($uRow['username'] ?? ''),
+                    'nama_tampil' => $nama,
+                ];
+            }
+        }
+
+        // Tambahkan user role kasbun yang belum punya baris di tabel kasbun
+        if ($hasUsers) {
+            $stmtUK = $pdo->query("
+                SELECT id, username, nama_lengkap
+                FROM users
+                WHERE LOWER(TRIM(role)) = 'kasbun'
+                ORDER BY id ASC
+            ");
+            foreach ($stmtUK->fetchAll(PDO::FETCH_ASSOC) as $ur) {
+                $uid = (int) $ur['id'];
+                $sudahAda = false;
+                foreach ($mapKasbun as $item) {
+                    if ((int) $item['user_id'] === $uid) {
+                        $sudahAda = true;
+                        break;
+                    }
+                }
+                if (!$sudahAda) {
+                    $key = 'u_' . $uid;
+                    $mapKasbun[$key] = [
+                        'key' => $key,
+                        'kasbun_id' => 0,
+                        'user_id' => $uid,
+                        'kode_kasbun' => '',
+                        'username' => (string) $ur['username'],
+                        'nama_tampil' => trim((string) $ur['nama_lengkap']) ?: (string) $ur['username'],
+                    ];
+                }
+            }
+        }
+
+        $daftarKasbun = array_values($mapKasbun);
+        usort($daftarKasbun, static fn($a, $b) => strnatcasecmp($a['nama_tampil'], $b['nama_tampil']));
+
+        if ($kasbunDipilih !== '') {
+            $dipilihRow = null;
+            foreach ($daftarKasbun as $item) {
+                if ($item['key'] === $kasbunDipilih
+                    || (ctype_digit($kasbunDipilih) && (int) $item['kasbun_id'] === (int) $kasbunDipilih)
+                    || (ctype_digit($kasbunDipilih) && (int) $item['kasbun_id'] === 0 && (int) $item['user_id'] === (int) $kasbunDipilih)
+                ) {
+                    $dipilihRow = $item;
+                    break;
+                }
+            }
+
+            if ($dipilihRow !== null) {
+                $namaKasbunTerpilih = $dipilihRow['nama_tampil'];
+                $kid = (int) $dipilihRow['kasbun_id'];
+                $uid = (int) $dipilihRow['user_id'];
+
+                if ($hasKasbunLok && $kid > 0) {
+                    $stmtLok = $pdo->prepare("SELECT lokasi FROM kasbun_lokasi WHERE kasbun_id = ? AND lokasi <> ''");
+                    $stmtLok->execute([$kid]);
+                    foreach ($stmtLok->fetchAll(PDO::FETCH_COLUMN) as $lok) {
+                        $nk = normLokasiKode((string) $lok);
+                        if ($nk !== '') $lokasiKasbunFilter[$nk] = $nk;
+                    }
+                }
+
+                if ($hasUserLok && $uid > 0) {
+                    $stmtUL = $pdo->prepare("SELECT lokasi FROM user_lokasi WHERE user_id = ? AND lokasi <> ''");
+                    $stmtUL->execute([$uid]);
+                    foreach ($stmtUL->fetchAll(PDO::FETCH_COLUMN) as $lok) {
+                        $nk = normLokasiKode((string) $lok);
+                        if ($nk !== '') $lokasiKasbunFilter[$nk] = $nk;
+                    }
+                }
+
+                // Fallback tambahan jika kasbun_lokasi kosong tapi kode KASBUN_N punya user_lokasi via username kasbunN
+                if (empty($lokasiKasbunFilter) && $hasUserLok && $hasUsers && preg_match('/^KASBUN_(\d+)$/', (string) $dipilihRow['kode_kasbun'], $m)) {
+                    $stmtU = $pdo->prepare("SELECT id FROM users WHERE LOWER(TRIM(username)) = ? LIMIT 1");
+                    $stmtU->execute(['kasbun' . $m[1]]);
+                    $uidFallback = (int) $stmtU->fetchColumn();
+                    if ($uidFallback > 0) {
+                        $stmtUL2 = $pdo->prepare("SELECT lokasi FROM user_lokasi WHERE user_id = ? AND lokasi <> ''");
+                        $stmtUL2->execute([$uidFallback]);
+                        foreach ($stmtUL2->fetchAll(PDO::FETCH_COLUMN) as $lok) {
+                            $nk = normLokasiKode((string) $lok);
+                            if ($nk !== '') $lokasiKasbunFilter[$nk] = $nk;
+                        }
+                    }
+                }
+
+                $lokasiKasbunFilter = array_values($lokasiKasbunFilter);
+            }
+        }
+    }
+} catch (Throwable $e) {
+    $daftarKasbun = [];
+    $lokasiKasbunFilter = [];
+}
+
+$where  = [];
+$params = [];
+
+if ($cari !== '') {
+    $where[] = "(
+        a.deskripsi LIKE :cari1
+        OR a.kode_aktivitas LIKE :cari2
+        OR a.lokasi LIKE :cari3
+        OR a.status_tanaman LIKE :cari4
+    )";
+    $kata = '%' . $cari . '%';
+    $params['cari1'] = $kata;
+    $params['cari2'] = $kata;
+    $params['cari3'] = $kata;
+    $params['cari4'] = $kata;
+}
+
+if ($wilayahDipilih !== '') {
+    $where[] = 'a.wilayah = :wilayah';
+    $params['wilayah'] = $wilayahDipilih;
+}
+
+if ($tanggalMulai !== '') {
+    $where[] = 'a.tanggal_realisasi >= :mulai';
+    $params['mulai'] = $tanggalMulai;
+}
+
+if ($tanggalAkhir !== '') {
+    $where[] = 'a.tanggal_realisasi <= :akhir';
+    $params['akhir'] = $tanggalAkhir;
+}
+
+// Terapkan pembatasan lokasi hanya untuk Kasbun; Kawil melihat semua
+if ($isKasbun) {
+    if (!empty($lokasiKasbun)) {
+        $placeholders = [];
+        foreach ($lokasiKasbun as $idx => $kodeLok) {
+            $paramName = ':kasbun_lok_' . $idx;
+            $placeholders[] = $paramName;
+            $params['kasbun_lok_' . $idx] = $kodeLok;
+        }
+        $where[] = 'UPPER(TRIM(a.lokasi)) IN (' . implode(', ', $placeholders) . ')';
+    } else {
+        $where[] = '1 = 0';
+    }
+} elseif ($kasbunDipilih !== '') {
+    if (!empty($lokasiKasbunFilter)) {
+        $placeholders = [];
+        foreach ($lokasiKasbunFilter as $idx => $kodeLok) {
+            $paramName = ':filter_kb_lok_' . $idx;
+            $placeholders[] = $paramName;
+            $params['filter_kb_lok_' . $idx] = $kodeLok;
+        }
+        $where[] = 'UPPER(TRIM(a.lokasi)) IN (' . implode(', ', $placeholders) . ')';
+    } else {
+        $where[] = '1 = 0';
+    }
+}
+
+$sqlWhere = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+
+$sqlHitung = "SELECT COUNT(*) FROM activities a" . $sqlWhere;
+$stmtHitung = $pdo->prepare($sqlHitung);
+$stmtHitung->execute($params);
+$totalData = (int) $stmtHitung->fetchColumn();
+
+$totalHalaman = max(1, (int) ceil($totalData / $batas));
+if ($halaman > $totalHalaman) {
+    $halaman = $totalHalaman;
+    $offset = ($halaman - 1) * $batas;
+}
+
+$sql = "
+    SELECT
+        a.id,
+        a.wilayah,
+        a.lokasi,
+        a.status_tanaman,
+        a.deskripsi,
+        a.kode_aktivitas,
+        a.tanggal_realisasi,
+        MIN(NULLIF(NULLIF(TRIM(CAST(sr.tanggal_realisasi AS CHAR)), ''), '0000-00-00')) AS tgl_awal_sap,
+        MAX(NULLIF(NULLIF(TRIM(CAST(sr.tanggal_realisasi AS CHAR)), ''), '0000-00-00')) AS tgl_akhir_sap,
+        COUNT(sr.id) AS jumlah_baris_sap
+    FROM activities a
+    LEFT JOIN sap_records sr ON sr.activity_id = a.id
+    $sqlWhere
+    GROUP BY
+        a.id, a.wilayah, a.lokasi, a.status_tanaman,
+        a.deskripsi, a.kode_aktivitas, a.tanggal_realisasi
+    ORDER BY a.tanggal_realisasi $arahUrut, a.id $arahUrut
+    LIMIT $batas OFFSET $offset
+";
+
+$stmt = $pdo->prepare($sql);
+$stmt->execute($params);
+$aktivitas = $stmt->fetchAll();
+
+if (!function_exists('urlHalaman')) {
+    function urlHalaman(int $nomor): string {
+        $query = $_GET;
+        $query['halaman'] = $nomor;
+        return '?' . http_build_query($query);
+    }
+}
+
+if (!function_exists('urlBalikUrutan')) {
+    function urlBalikUrutan(string $arahSaatIni): string {
+        $query = $_GET;
+        $query['urut'] = ($arahSaatIni === 'ASC') ? 'desc' : 'asc';
+        $query['halaman'] = 1;
+        return '?' . http_build_query($query);
+    }
+}
+
+renderGgfHeader(
+    'Data Aktivitas',
+    'Estate Plantation Group 1 · GREAT GIANT FOODS — Riwayat aktivitas dan data realisasi SAP',
+    'aktivitas'
+);
+?>
+
+<style>
+.akt-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+}
+.akt-toolbar h2 {
+    margin: 0;
+    font-size: 17px;
+    color: var(--ggf-green-dark);
+}
+.akt-muted {
+    color: var(--ggf-muted);
+    font-size: 13px;
+    margin: 4px 0 0;
+}
+.akt-filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 12px;
+    align-items: end;
+}
+.akt-filter-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.akt-filters label {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 700;
+    margin-bottom: 6px;
+    color: var(--ggf-text);
+}
+.akt-filters input,
+.akt-filters select {
+    width: 100%;
+    min-width: 0;
+    padding: 9px 11px;
+    border: 1px solid #cfd9d1;
+    border-radius: 8px;
+    background: #fff;
+    font-size: 13px;
+    color: var(--ggf-text);
+    box-sizing: border-box;
+}
+.akt-filters input:focus,
+.akt-filters select:focus {
+    outline: none;
+    border-color: var(--ggf-green);
+    box-shadow: 0 0 0 2px rgba(30, 126, 52, 0.14);
+}
+.akt-table-wrap {
+    max-height: 580px;
+    overflow-y: auto;
+    overflow-x: auto;
+    border: 1px solid var(--ggf-line);
+    border-radius: 8px;
+    width: 100%;
+}
+table.akt-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 13px;
+}
+table.akt-table th {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    text-align: left;
+    background: var(--ggf-green-soft);
+    color: var(--ggf-green-dark);
+    padding: 11px 12px;
+    white-space: nowrap;
+    border-bottom: 2px solid #cdd9ce;
+    box-shadow: 0 1px 0 #cdd9ce;
+}
+.akt-sort-link {
+    color: var(--ggf-green-dark);
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+.akt-sort-link:hover {
+    text-decoration: underline;
+}
+table.akt-table td {
+    border-bottom: 1px solid #edf0ed;
+    padding: 11px 12px;
+    vertical-align: top;
+    background: #fff;
+}
+table.akt-table tbody tr:hover td {
+    background: #f8fbf8;
+}
+.akt-kode {
+    font-weight: 700;
+    color: var(--ggf-green-dark);
+}
+.akt-count {
+    display: inline-block;
+    background: var(--ggf-gold-soft);
+    color: #5c4300;
+    border: 1px solid #f2dc86;
+    padding: 4px 9px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.akt-pagination {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 16px;
+}
+.akt-pages {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+.akt-pages a,
+.akt-pages span {
+    padding: 7px 11px;
+    border-radius: 6px;
+    text-decoration: none;
+    background: var(--ggf-green-soft);
+    color: var(--ggf-green-dark);
+    font-size: 13px;
+}
+.akt-pages .current {
+    background: var(--ggf-green);
+    color: #fff;
+    font-weight: 600;
+}
+.akt-empty {
+    text-align: center;
+    padding: 35px 12px;
+    color: var(--ggf-muted);
+}
+@media (max-width: 640px) {
+    .akt-filters {
+        grid-template-columns: 1fr;
+    }
+    .akt-filter-actions .ggf-btn {
+        flex: 1 1 auto;
+        text-align: center;
+    }
+}
+</style>
+
+<section class="ggf-card">
+    <div class="akt-toolbar">
+        <h2>Pencarian dan Filter</h2>
+    </div>
+
+    <form method="get" class="akt-filters">
+        <div class="akt-filter-search">
+            <label for="cari">Cari aktivitas</label>
+            <input id="cari" type="search" name="cari"
+                value="<?= h($cari) ?>"
+                placeholder="Deskripsi, kode aktivitas, lokasi...">
+        </div>
+
+        <div>
+            <label for="wilayah">Wilayah</label>
+            <select id="wilayah" name="wilayah">
+                <option value="">Semua wilayah</option>
+                <?php foreach ($daftarWilayah as $wilayah): ?>
+                    <option value="<?= h($wilayah) ?>"
+                        <?= $wilayahDipilih === $wilayah ? 'selected' : '' ?>>
+                        <?= h($wilayah) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+
+        <?php if (!$isKasbun && !empty($daftarKasbun)): ?>
+        <div>
+            <label for="kasbun">Kasbun</label>
+            <select id="kasbun" name="kasbun">
+                <option value="">Semua Kasbun</option>
+                <?php foreach ($daftarKasbun as $kb): ?>
+                    <option value="<?= h($kb['key']) ?>"
+                        <?= $kasbunDipilih === $kb['key'] ? 'selected' : '' ?>>
+                        <?= h($kb['nama_tampil']) ?>
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <?php endif; ?>
+
+        <div>
+            <label for="mulai">Tanggal mulai</label>
+            <input id="mulai" type="date" name="mulai"
+                value="<?= h($tanggalMulai) ?>">
+        </div>
+
+        <div>
+            <label for="akhir">Tanggal akhir</label>
+            <input id="akhir" type="date" name="akhir"
+                value="<?= h($tanggalAkhir) ?>">
+        </div>
+
+        <div>
+            <label for="urut">Urutan Tanggal</label>
+            <select id="urut" name="urut" onchange="this.form.submit()">
+                <option value="asc" <?= $arahUrut === 'ASC' ? 'selected' : '' ?>>Terlama → Terbaru</option>
+                <option value="desc" <?= $arahUrut === 'DESC' ? 'selected' : '' ?>>Terbaru → Terlama</option>
+            </select>
+        </div>
+
+        <div class="akt-filter-actions">
+            <button class="ggf-btn ggf-btn-primary" type="submit">Cari</button>
+            <a class="ggf-btn ggf-btn-outline" href="aktivitas.php">Reset</a>
+        </div>
+    </form>
+</section>
+
+<section class="ggf-card">
+    <div class="akt-toolbar">
+        <div>
+            <h2>Daftar Aktivitas</h2>
+            <p class="akt-muted">
+                Ditemukan <?= number_format($totalData, 0, ',', '.') ?>
+                aktivitas sesuai filter (Urutan: <strong><?= $arahUrut === 'ASC' ? 'Terlama → Terbaru' : 'Terbaru → Terlama' ?></strong>).
+                <?php if ($isKasbun && !empty($lokasiKasbun)): ?>
+                    · Lokasi Anda: <strong><?= h(implode(', ', $lokasiKasbun)) ?></strong>
+                <?php elseif (!$isKasbun && $kasbunDipilih !== ''): ?>
+                    · Kasbun: <strong><?= h($namaKasbunTerpilih ?: $kasbunDipilih) ?></strong> (<?= count($lokasiKasbunFilter) ?> lokasi)
+                <?php endif; ?>
+            </p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <a class="ggf-btn ggf-btn-outline" href="<?= h(urlBalikUrutan($arahUrut)) ?>" title="Balik urutan tanggal">
+                ⇅ Balik Urutan
+            </a>
+            <span class="akt-count">Halaman <?= $halaman ?> / <?= $totalHalaman ?></span>
+        </div>
+    </div>
+
+    <div class="akt-table-wrap">
+        <table class="akt-table">
+            <thead>
+                <tr>
+                    <th>No.</th>
+                    <th>
+                        <a class="akt-sort-link" href="<?= h(urlBalikUrutan($arahUrut)) ?>" title="Klik untuk membalik urutan tanggal">
+                            Rentang Tanggal <?= $arahUrut === 'ASC' ? '▲' : '▼' ?>
+                        </a>
+                    </th>
+                    <th>Wilayah</th>
+                    <th>Lokasi</th>
+                    <th>Kode Aktivitas</th>
+                    <th>Deskripsi</th>
+                    <th>Status Tanaman</th>
+                    <th>Baris SAP</th>
+                </tr>
+            </thead>
+            <tbody>
+            <?php if (!$aktivitas): ?>
+                <tr>
+                    <td colspan="8" class="akt-empty">
+                        <?php if ($isKasbun && $kasbunTanpaLokasi): ?>
+                            Akun Kasbun Anda belum memiliki daftar lokasi yang ditetapkan. Hubungi Kawil/Admin untuk mengatur lokasi kerja Anda.
+                        <?php elseif (!$isKasbun && $kasbunDipilih !== '' && empty($lokasiKasbunFilter)): ?>
+                            Kasbun <strong><?= h($namaKasbunTerpilih ?: $kasbunDipilih) ?></strong> belum memiliki lokasi terpetakan di <code>kasbun_lokasi</code> maupun <code>user_lokasi</code>.
+                        <?php else: ?>
+                            Tidak ada aktivitas yang cocok dengan pencarian.
+                        <?php endif; ?>
+                    </td>
+                </tr>
+            <?php else: ?>
+                <?php foreach ($aktivitas as $i => $item): ?>
+                    <tr>
+                        <td><?= $offset + $i + 1 ?></td>
+                        <td style="white-space:nowrap;"><?= h(formatRentangTanggal($item['tgl_awal_sap'] ?? null, $item['tgl_akhir_sap'] ?? null, $item['tanggal_realisasi'] ?? null)) ?></td>
+                        <td><?= h($item['wilayah']) ?></td>
+                        <td><?= h($item['lokasi']) ?></td>
+                        <td>
+                            <div class="akt-kode"><?= h($item['kode_aktivitas']) ?></div>
+                            <a href="detail_aktivitas.php?id=<?= (int) $item['id'] ?>">
+                                Detail
+                            </a>
+                        </td>
+                        <td><?= h($item['deskripsi'] ?: '-') ?></td>
+                        <td><?= h($item['status_tanaman'] ?: '-') ?></td>
+                        <td><span class="akt-count">
+                            <?= number_format((int) $item['jumlah_baris_sap'], 0, ',', '.') ?> baris
+                        </span></td>
+                    </tr>
+                <?php endforeach; ?>
+            <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="akt-pagination">
+        <span class="akt-muted">
+            Menampilkan <?= $totalData ? $offset + 1 : 0 ?>
+            –<?= min($offset + $batas, $totalData) ?>
+            dari <?= number_format($totalData, 0, ',', '.') ?> aktivitas
+        </span>
+
+        <div class="akt-pages">
+            <?php if ($halaman > 1): ?>
+                <a href="<?= h(urlHalaman($halaman - 1)) ?>">‹ Sebelumnya</a>
+            <?php endif; ?>
+
+            <span class="current"><?= $halaman ?></span>
+
+            <?php if ($halaman < $totalHalaman): ?>
+                <a href="<?= h(urlHalaman($halaman + 1)) ?>">Berikutnya ›</a>
+            <?php endif; ?>
+        </div>
+    </div>
+</section>
+
+<?php renderGgfFooter(); ?>
