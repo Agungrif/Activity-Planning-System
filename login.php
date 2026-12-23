@@ -1136,7 +1136,7 @@ $bgSrc = resolveLoginBgSrc();
 
 <footer class="login-footer">
     <span>Activity Planning System · Estate Plantation Group 1</span>
-    <span>Great Giant Foods</span>
+    <span>Great Giant Foodssssss</span>
 </footer>
 
 <script>
