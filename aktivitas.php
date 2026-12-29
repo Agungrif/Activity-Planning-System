@@ -53,7 +53,16 @@ $wilayahDipilih = trim($_GET['wilayah'] ?? '');
 $tanggalMulai   = trim($_GET['mulai'] ?? '');
 $tanggalAkhir   = trim($_GET['akhir'] ?? '');
 
-$defaultUrut = ($tanggalMulai !== '' || $tanggalAkhir !== '') ? 'asc' : 'desc';
+if ($tanggalMulai !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggalMulai)) {
+    $tanggalMulai = '';
+}
+if ($tanggalAkhir !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggalAkhir)) {
+    $tanggalAkhir = '';
+}
+
+$pakaiFilterTanggal = ($tanggalMulai !== '' || $tanggalAkhir !== '');
+
+$defaultUrut = $pakaiFilterTanggal ? 'asc' : 'desc';
 $urutInput   = strtolower(trim($_GET['urut'] ?? $defaultUrut));
 $arahUrut    = ($urutInput === 'asc') ? 'ASC' : 'DESC';
 
@@ -293,14 +302,51 @@ if ($wilayahDipilih !== '') {
     $params['wilayah'] = $wilayahDipilih;
 }
 
-if ($tanggalMulai !== '') {
-    $where[] = 'a.tanggal_realisasi >= :mulai';
-    $params['mulai'] = $tanggalMulai;
-}
+// Kondisi tanggal reusable untuk JOIN / agregasi rentang yang cocok dengan filter
+$condSapTanggalParts = [
+    "sr_t.tanggal_realisasi IS NOT NULL",
+    "sr_t.tanggal_realisasi <> '0000-00-00'",
+];
+$paramsTanggal = [];
 
+if ($tanggalMulai !== '') {
+    $condSapTanggalParts[] = "sr_t.tanggal_realisasi >= :tgl_mulai";
+    $paramsTanggal['tgl_mulai'] = $tanggalMulai;
+}
 if ($tanggalAkhir !== '') {
-    $where[] = 'a.tanggal_realisasi <= :akhir';
-    $params['akhir'] = $tanggalAkhir;
+    $condSapTanggalParts[] = "sr_t.tanggal_realisasi <= :tgl_akhir";
+    $paramsTanggal['tgl_akhir'] = $tanggalAkhir;
+}
+$condSapTanggalSql = implode(' AND ', $condSapTanggalParts);
+
+if ($pakaiFilterTanggal) {
+    $condExists = "
+        sr_f.activity_id = a.id
+        AND sr_f.tanggal_realisasi IS NOT NULL
+        AND sr_f.tanggal_realisasi <> '0000-00-00'
+    ";
+    $condFallback = "a.tanggal_realisasi IS NOT NULL AND a.tanggal_realisasi <> '0000-00-00'";
+
+    if ($tanggalMulai !== '') {
+        $condExists .= " AND sr_f.tanggal_realisasi >= :f_mulai";
+        $condFallback .= " AND a.tanggal_realisasi >= :fb_mulai";
+        $params['f_mulai'] = $tanggalMulai;
+        $params['fb_mulai'] = $tanggalMulai;
+    }
+    if ($tanggalAkhir !== '') {
+        $condExists .= " AND sr_f.tanggal_realisasi <= :f_akhir";
+        $condFallback .= " AND a.tanggal_realisasi <= :fb_akhir";
+        $params['f_akhir'] = $tanggalAkhir;
+        $params['fb_akhir'] = $tanggalAkhir;
+    }
+
+    $where[] = "(
+        EXISTS (SELECT 1 FROM sap_records sr_f WHERE {$condExists})
+        OR (
+            NOT EXISTS (SELECT 1 FROM sap_records sr_any WHERE sr_any.activity_id = a.id)
+            AND ({$condFallback})
+        )
+    )";
 }
 
 // Terapkan pembatasan lokasi hanya untuk Kasbun; Kawil melihat semua
@@ -343,6 +389,16 @@ if ($halaman > $totalHalaman) {
     $offset = ($halaman - 1) * $batas;
 }
 
+// Jika filter tanggal aktif, JOIN hanya baris SAP yang masuk rentang filter agar
+// kolom Rentang Tanggal dan Baris SAP menampilkan data sesuai filter.
+$joinSapSql = $pakaiFilterTanggal
+    ? "LEFT JOIN sap_records sr ON sr.activity_id = a.id AND (" . str_replace('sr_t.', 'sr.', $condSapTanggalSql) . ")"
+    : "LEFT JOIN sap_records sr ON sr.activity_id = a.id";
+
+$orderExpr = $pakaiFilterTanggal
+    ? "COALESCE(MAX(sr.tanggal_realisasi), a.tanggal_realisasi) $arahUrut, a.id $arahUrut"
+    : "a.tanggal_realisasi $arahUrut, a.id $arahUrut";
+
 $sql = "
     SELECT
         a.id,
@@ -356,17 +412,18 @@ $sql = "
         MAX(NULLIF(NULLIF(TRIM(CAST(sr.tanggal_realisasi AS CHAR)), ''), '0000-00-00')) AS tgl_akhir_sap,
         COUNT(sr.id) AS jumlah_baris_sap
     FROM activities a
-    LEFT JOIN sap_records sr ON sr.activity_id = a.id
-    $sqlWhere
+    {$joinSapSql}
+    {$sqlWhere}
     GROUP BY
         a.id, a.wilayah, a.lokasi, a.status_tanaman,
         a.deskripsi, a.kode_aktivitas, a.tanggal_realisasi
-    ORDER BY a.tanggal_realisasi $arahUrut, a.id $arahUrut
-    LIMIT $batas OFFSET $offset
+    ORDER BY {$orderExpr}
+    LIMIT {$batas} OFFSET {$offset}
 ";
 
+$paramsQuery = $pakaiFilterTanggal ? array_merge($params, $paramsTanggal) : $params;
 $stmt = $pdo->prepare($sql);
-$stmt->execute($params);
+$stmt->execute($paramsQuery);
 $aktivitas = $stmt->fetchAll();
 
 if (!function_exists('urlHalaman')) {
@@ -626,6 +683,10 @@ table.akt-table tbody tr:hover td {
             <p class="akt-muted">
                 Ditemukan <?= number_format($totalData, 0, ',', '.') ?>
                 aktivitas sesuai filter (Urutan: <strong><?= $arahUrut === 'ASC' ? 'Terlama → Terbaru' : 'Terbaru → Terlama' ?></strong>).
+                <?php if ($pakaiFilterTanggal): ?>
+                    · Rentang: <strong><?= h($tanggalMulai !== '' ? tanggalTampil($tanggalMulai) : 'awal') ?></strong>
+                    s.d. <strong><?= h($tanggalAkhir !== '' ? tanggalTampil($tanggalAkhir) : 'akhir') ?></strong>
+                <?php endif; ?>
                 <?php if ($isKasbun && !empty($lokasiKasbun)): ?>
                     · Lokasi Anda: <strong><?= h(implode(', ', $lokasiKasbun)) ?></strong>
                 <?php elseif (!$isKasbun && $kasbunDipilih !== ''): ?>
@@ -674,6 +735,16 @@ table.akt-table tbody tr:hover td {
                 </tr>
             <?php else: ?>
                 <?php foreach ($aktivitas as $i => $item): ?>
+                    <?php
+                    $detailParams = ['id' => (int) $item['id']];
+                    if ($tanggalMulai !== '') {
+                        $detailParams['mulai'] = $tanggalMulai;
+                    }
+                    if ($tanggalAkhir !== '') {
+                        $detailParams['akhir'] = $tanggalAkhir;
+                    }
+                    $detailUrl = 'detail_aktivitas.php?' . http_build_query($detailParams);
+                    ?>
                     <tr>
                         <td><?= $offset + $i + 1 ?></td>
                         <td style="white-space:nowrap;"><?= h(formatRentangTanggal($item['tgl_awal_sap'] ?? null, $item['tgl_akhir_sap'] ?? null, $item['tanggal_realisasi'] ?? null)) ?></td>
@@ -681,7 +752,7 @@ table.akt-table tbody tr:hover td {
                         <td><?= h($item['lokasi']) ?></td>
                         <td>
                             <div class="akt-kode"><?= h($item['kode_aktivitas']) ?></div>
-                            <a href="detail_aktivitas.php?id=<?= (int) $item['id'] ?>">
+                            <a href="<?= h($detailUrl) ?>">
                                 Detail
                             </a>
                         </td>

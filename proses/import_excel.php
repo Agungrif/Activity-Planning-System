@@ -255,6 +255,7 @@ try {
     $data = [];
     $jumlahSumber = 0;
     $tanggalValid = [];
+    $fileHashTotals = [];
 
     foreach ($semuaBarisSheet as $idxRow => $barisArr) {
         if ($idxRow === 0) {
@@ -341,11 +342,14 @@ try {
             }
         }
 
-        $record['_hash'] = hash(
+        $hash = hash(
             'sha256',
             json_encode($identitas, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
         );
+        $record['_hash'] = $hash;
         $record['_nomor_baris'] = $nomorBarisExcel;
+
+        $fileHashTotals[$hash] = ($fileHashTotals[$hash] ?? 0) + 1;
 
         $data[] = $record;
     }
@@ -357,6 +361,32 @@ try {
     $tanggalAwal = $tanggalValid ? min($tanggalValid) : null;
     $tanggalAkhir = $tanggalValid ? max($tanggalValid) : null;
 
+    // Ambil rekap hash dari batch/file sebelumnya (cross-file) secara berchunk
+    $dbHashStats = [];
+    $uniqueHashes = array_keys($fileHashTotals);
+    foreach (array_chunk($uniqueHashes, 500) as $hashChunk) {
+        $placeholders = implode(',', array_fill(0, count($hashChunk), '?'));
+        $stmtStats = $pdo->prepare("
+            SELECT
+                source_hash,
+                COUNT(*) AS total_db,
+                COALESCE(MAX(hash_occurrence), 0) AS max_occ
+            FROM sap_records
+            WHERE import_batch_id <> ?
+              AND source_hash IN ({$placeholders})
+            GROUP BY source_hash
+        ");
+        $params = array_merge([$batchId], $hashChunk);
+        $stmtStats->execute($params);
+
+        while ($rowStat = $stmtStats->fetch(PDO::FETCH_ASSOC)) {
+            $dbHashStats[$rowStat['source_hash']] = [
+                'total_db' => (int) $rowStat['total_db'],
+                'max_occ'  => (int) $rowStat['max_occ'],
+            ];
+        }
+    }
+
     $pdo->beginTransaction();
 
     $updateBatch = $pdo->prepare("
@@ -365,12 +395,6 @@ try {
         WHERE id = ?
     ");
     $updateBatch->execute([$tanggalAwal, $tanggalAkhir, $batchId]);
-
-    $cekHashMax = $pdo->prepare("
-        SELECT COALESCE(MAX(hash_occurrence), 0)
-        FROM sap_records
-        WHERE source_hash = ?
-    ");
 
     $simpanAktivitas = $pdo->prepare("
         INSERT INTO activities
@@ -409,17 +433,28 @@ try {
 
     $jumlahBaru = 0;
     $jumlahDuplikat = 0;
-    $hashCounter = [];
+    $seenInFile = [];
+    $occCounter = [];
 
     foreach ($data as $record) {
         $hash = $record['_hash'];
+        $seenInFile[$hash] = ($seenInFile[$hash] ?? 0) + 1;
 
-        if (!isset($hashCounter[$hash])) {
-            $cekHashMax->execute([$hash]);
-            $hashCounter[$hash] = (int) $cekHashMax->fetchColumn();
+        $stat = $dbHashStats[$hash] ?? ['total_db' => 0, 'max_occ' => 0];
+        $existingDbCount = $stat['total_db'];
+
+        // Lewati baris yang sudah terwakili di file sebelumnya (duplikat antar-file),
+        // tetapi tetap pertahankan baris kembar yang memang baru di dalam file ini.
+        if ($seenInFile[$hash] <= $existingDbCount) {
+            $jumlahDuplikat++;
+            continue;
         }
-        $hashCounter[$hash]++;
-        $occurrence = $hashCounter[$hash];
+
+        if (!isset($occCounter[$hash])) {
+            $occCounter[$hash] = $stat['max_occ'];
+        }
+        $occCounter[$hash]++;
+        $occurrence = $occCounter[$hash];
 
         $activityKey = hash(
             'sha256',

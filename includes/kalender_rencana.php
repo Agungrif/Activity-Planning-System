@@ -1,6 +1,7 @@
 <?php
 /**
- * Mesin data Kalender Rencana Aktivitas (dipakai index.php lewat ?ajax_kalender=1).
+ * Mesin data Kalender Rencana Aktivitas (dipakai index.php lewat ?ajax_kalender=1
+ * atau di-require oleh simulasi_api.php).
  *
  * Aturan sama dengan forecast.php:
  *  - Hari kerja yang berjarak <= KAL_TOLERANSI_JEDA_HARI dianggap satu rangkaian pekerjaan.
@@ -84,6 +85,76 @@ function kalKolomTabel(PDO $pdo, string $tabel): array {
     }
 }
 
+function kalLabelBulan(DateTimeImmutable $awalBulan): string {
+    $nama = [
+        1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
+        5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus',
+        9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
+    ];
+    $bln = (int) $awalBulan->format('n');
+    return ($nama[$bln] ?? $awalBulan->format('M')) . ' ' . $awalBulan->format('Y');
+}
+
+/**
+ * Bangun array sel kalender lengkap (termasuk offset kosong awal bulan Min=0..Sab=6)
+ * agar frontend selalu bisa menggambar tanggal meski $hari kosong.
+ */
+function kalBangunGridBulan(DateTimeImmutable $awalBulan, string $hariIniStr, array $hari, array $libur): array {
+    $daysInMonth = (int) $awalBulan->format('t');
+    $firstDow = (int) $awalBulan->format('w'); // 0 = Min, 6 = Sab
+    $grid = [];
+
+    for ($i = 0; $i < $firstDow; $i++) {
+        $grid[] = [
+            'empty'      => true,
+            'tanggal'    => null,
+            'hari_angka' => null,
+            'status'     => 'kosong',
+            'items'      => [],
+        ];
+    }
+
+    for ($d = 1; $d <= $daysInMonth; $d++) {
+        $dt = $awalBulan->setDate((int) $awalBulan->format('Y'), (int) $awalBulan->format('n'), $d);
+        $ymd = $dt->format('Y-m-d');
+        $dow = (int) $dt->format('w');
+        $items = $hari[$ymd] ?? [];
+        $isLibur = ($dow === 0) || isset($libur[$ymd]);
+
+        $adaRealisasi = false;
+        $adaRencana = false;
+        foreach ($items as $it) {
+            if (($it['j'] ?? '') === 'realisasi') { $adaRealisasi = true; }
+            if (($it['j'] ?? '') === 'rencana')   { $adaRencana = true; }
+        }
+
+        $status = 'kosong';
+        if ($isLibur) {
+            $status = 'merah';
+        } elseif ($adaRealisasi) {
+            $status = 'hijau';
+        } elseif ($adaRencana) {
+            $status = 'kuning';
+        } elseif ($ymd < $hariIniStr) {
+            $status = 'terlambat';
+        }
+
+        $grid[] = [
+            'empty'        => false,
+            'tanggal'      => $ymd,
+            'hari_angka'   => $d,
+            'dow'          => $dow,
+            'is_holiday'   => isset($libur[$ymd]),
+            'holiday_name' => $libur[$ymd] ?? null,
+            'is_today'     => ($ymd === $hariIniStr),
+            'status'       => $status,
+            'items'        => $items,
+        ];
+    }
+
+    return $grid;
+}
+
 /**
  * Peta lokasi (UPPER(TRIM)) => daftar nama kasbun unik, tanpa merusak jika tabel/kolom berbeda.
  * @return array<string, string[]>
@@ -156,22 +227,18 @@ function kalPetaKasbunLokasi(PDO $pdo): array {
  * @param string $colTgl   ekspresi SQL tanggal realisasi (dari deteksiKolomTanggal di index.php)
  * @param string $bulan    'YYYY-MM' bulan yang ditampilkan
  * @param int    $siklus   siklus standar (hari)
- * @return array{bulan:string,hari_ini:string,siklus:int,ringkas:array,hari:array}
+ * @return array{bulan:string,label_bulan:string,hari_ini:string,siklus:int,ringkas:array,hari:array,grid:array}
  */
 function ambilKalenderRencana(PDO $pdo, string $colTgl, string $bulan, string $wilayah, string $aktivitas, int $siklus, ?DateTimeImmutable $hariIni = null, array $libur = [], array $opsi = []): array {
     $hariIni = $hariIni ?: new DateTimeImmutable('today');
+    $siklus  = $siklus > 0 ? $siklus : 30;
+    $colTgl  = trim($colTgl) !== '' ? $colTgl : 'a.tanggal';
+
     // Antrian mandor per kebun BELUM aktif: pembagian lokasi ke kebun belum diketahui.
     // Aktifkan dengan $opsi['antri'] = true setelah ada daftar lokasi tiap kebun (lihat kalKebun()).
     $mandor    = !empty($opsi['antri']) ? max(1, min(3, (int) ($opsi['mandor'] ?? KAL_MANDOR_DEFAULT))) : 99;
     $tkGlobal  = max(0.0, (float) ($opsi['tk_global'] ?? 0));          // TK berangkat per hari untuk semua lokasi (0 = pakai histori)
     $tkLokasi  = is_array($opsi['tk_lokasi'] ?? null) ? $opsi['tk_lokasi'] : [];   // "wilayah|lokasi|aktivitas" => TK per hari
-    $lokasiKasbun = (!empty($opsi['lokasi_kasbun']) && is_array($opsi['lokasi_kasbun']))
-        ? array_values(array_unique(array_filter(array_map(fn($x) => strtoupper(trim((string) $x)), $opsi['lokasi_kasbun']))))
-        : null;
-    $petaKasbunLokasi = kalPetaKasbunLokasi($pdo);
-    $lokasiKasbunFilter = (!empty($opsi['lokasi_kasbun']) && is_array($opsi['lokasi_kasbun']))
-        ? array_flip(array_filter(array_map(fn($x) => strtoupper(trim((string) $x)), $opsi['lokasi_kasbun'])))
-        : null;
 
     $awalBulan = DateTimeImmutable::createFromFormat('!Y-m', $bulan);
     if ($awalBulan === false) {
@@ -183,6 +250,7 @@ function ambilKalenderRencana(PDO $pdo, string $colTgl, string $bulan, string $w
     $akhirStr = $akhirBulan->format('Y-m-d');
     $hariIniStr = $hariIni->format('Y-m-d');
     $batasRencana = $hariIni->modify('+' . KAL_BATAS_RENCANA_HARI . ' days');
+    $labelBulan = kalLabelBulan($awalBulan);
 
     $petaKasbunLokasi = kalPetaKasbunLokasi($pdo);
     $labelKasbunLokasi = function (string $lokasi) use ($petaKasbunLokasi): string {
@@ -193,100 +261,122 @@ function ambilKalenderRencana(PDO $pdo, string $colTgl, string $bulan, string $w
         return implode(', ', $petaKasbunLokasi[$k]);
     };
 
-    $kolomSap = $pdo->query("SHOW COLUMNS FROM sap_records")->fetchAll(PDO::FETCH_COLUMN);
+    $lokasiKasbunFilter = (!empty($opsi['lokasi_kasbun']) && is_array($opsi['lokasi_kasbun']))
+        ? array_flip(array_filter(array_map(fn($x) => strtoupper(trim((string) $x)), $opsi['lokasi_kasbun'])))
+        : null;
+
+    $kolomSap = kalKolomTabel($pdo, 'sap_records');
     $colKode = in_array('kode_bahan', $kolomSap, true) ? 'sr.kode_bahan' : 'NULL';
     $colDesc = in_array('deskripsi_bahan', $kolomSap, true) ? 'sr.deskripsi_bahan' : 'NULL';
-    $colQty  = in_array('resource_qty', $kolomSap, true) ? 'sr.resource_qty' : (in_array('resource_bahan_alat', $kolomSap, true) ? 'sr.resource_bahan_alat' : (in_array('qty_resource', $kolomSap, true) ? 'sr.qty_resource' : 'NULL'));
-    $colUom  = in_array('resource_uom', $kolomSap, true) ? 'sr.resource_uom' : (in_array('resource_bahan_alat_uom', $kolomSap, true) ? 'sr.resource_bahan_alat_uom' : (in_array('uom', $kolomSap, true) ? 'sr.uom' : 'NULL'));
+    $colQty  = in_array('resource_qty', $kolomSap, true)
+        ? 'sr.resource_qty'
+        : (in_array('resource_bahan_alat', $kolomSap, true)
+            ? 'sr.resource_bahan_alat'
+            : (in_array('qty_resource', $kolomSap, true) ? 'sr.qty_resource' : 'NULL'));
+    $colUom  = in_array('resource_uom', $kolomSap, true)
+        ? 'sr.resource_uom'
+        : (in_array('resource_bahan_alat_uom', $kolomSap, true)
+            ? 'sr.resource_bahan_alat_uom'
+            : (in_array('uom', $kolomSap, true) ? 'sr.uom' : 'NULL'));
+
+    $joinSap = kalAdaTabel($pdo, 'sap_records') ? 'LEFT JOIN sap_records sr ON sr.activity_id = a.id' : '';
+    if ($joinSap === '') {
+        $colKode = 'NULL';
+        $colDesc = 'NULL';
+        $colQty  = 'NULL';
+        $colUom  = 'NULL';
+    }
 
     $where = [
-        "$colTgl IS NOT NULL",
-        "TRIM(CAST($colTgl AS CHAR)) <> ''",
-        "TRIM(CAST($colTgl AS CHAR)) NOT LIKE '0000-00-00%'",
+        "{$colTgl} IS NOT NULL",
+        "TRIM(CAST({$colTgl} AS CHAR)) <> ''",
+        "TRIM(CAST({$colTgl} AS CHAR)) NOT LIKE '0000-00-00%'",
     ];
     $params = [];
-    if ($wilayah !== '') {
+    if ($wilayah !== '' && stripos($wilayah, 'semua') === false) {
         $where[] = 'TRIM(a.wilayah) = :wilayah';
-        $params['wilayah'] = $wilayah;
+        $params['wilayah'] = trim($wilayah);
     }
-    if ($aktivitas !== '') {
+    if ($aktivitas !== '' && stripos($aktivitas, 'semua') === false) {
         $where[] = 'TRIM(a.deskripsi) = :aktivitas';
-        $params['aktivitas'] = $aktivitas;
+        $params['aktivitas'] = trim($aktivitas);
     }
 
-    $stmt = $pdo->prepare("
-        SELECT TRIM(a.wilayah) AS wilayah, TRIM(a.lokasi) AS lokasi, TRIM(a.deskripsi) AS deskripsi,
-               TRIM(a.kode_aktivitas) AS kode, DATE($colTgl) AS tgl,
-               $colKode AS kode_bahan, $colDesc AS deskripsi_bahan, $colQty AS qty_val, $colUom AS uom_val
-        FROM activities a
-        LEFT JOIN sap_records sr ON sr.activity_id = a.id
-        WHERE " . implode(' AND ', $where) . "
-    ");
-    $stmt->execute($params);
-
-    // Kelompokkan per wilayah + lokasi + kode + aktivitas; TK dijumlah per tanggal
-    // Kelompokkan per wilayah + lokasi + kode + aktivitas; TK dijumlah per tanggal
     $kelompok = [];
-    $cacheKbNama = [];
-    $kodeKasbunList = is_array($lokasiKasbunFilter) ? array_keys($lokasiKasbunFilter) : null;
+    try {
+        $stmt = $pdo->prepare("
+            SELECT TRIM(a.wilayah) AS wilayah, TRIM(a.lokasi) AS lokasi, TRIM(a.deskripsi) AS deskripsi,
+                   TRIM(a.kode_aktivitas) AS kode, DATE({$colTgl}) AS tgl,
+                   {$colKode} AS kode_bahan, {$colDesc} AS deskripsi_bahan, {$colQty} AS qty_val, {$colUom} AS uom_val
+            FROM activities a
+            {$joinSap}
+            WHERE " . implode(' AND ', $where) . "
+        ");
+        $stmt->execute($params);
 
-    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
-        $tgl = kalTanggal($r['tgl'] ?? null);
-        if ($tgl === null || $tgl > $hariIni) {
-            continue;   // hanya histori sampai hari ini
-        }
+        $cacheKbNama = [];
+        $kodeKasbunList = is_array($lokasiKasbunFilter) ? array_keys($lokasiKasbunFilter) : null;
 
-        $lokTrim  = trim((string) ($r['lokasi'] ?? ''));
-        $lokUpper = strtoupper($lokTrim);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $tgl = kalTanggal($r['tgl'] ?? null);
+            if ($tgl === null || $tgl > $hariIni) {
+                continue;   // hanya histori sampai hari ini
+            }
 
-        if ($kodeKasbunList !== null) {
-            $cocok = isset($lokasiKasbunFilter[$lokUpper]);
-            if (!$cocok && $lokUpper !== '') {
-                foreach ($kodeKasbunList as $kodeKb) {
-                    if ($kodeKb !== '' && (str_starts_with($lokUpper, $kodeKb) || str_starts_with($kodeKb, $lokUpper))) {
-                        $cocok = true;
-                        break;
+            $lokTrim  = trim((string) ($r['lokasi'] ?? ''));
+            $lokUpper = strtoupper($lokTrim);
+
+            if ($kodeKasbunList !== null) {
+                $cocok = isset($lokasiKasbunFilter[$lokUpper]);
+                if (!$cocok && $lokUpper !== '') {
+                    foreach ($kodeKasbunList as $kodeKb) {
+                        if ($kodeKb !== '' && (str_starts_with($lokUpper, $kodeKb) || str_starts_with($kodeKb, $lokUpper))) {
+                            $cocok = true;
+                            break;
+                        }
                     }
                 }
+                if (!$cocok) {
+                    continue;
+                }
             }
-            if (!$cocok) {
-                continue;
+
+            if (!array_key_exists($lokUpper, $cacheKbNama)) {
+                $cacheKbNama[$lokUpper] = $labelKasbunLokasi($lokTrim);
+            }
+
+            $wilTrim = trim((string) ($r['wilayah'] ?? ''));
+            $aktTrim = trim((string) ($r['deskripsi'] ?? ''));
+            $kodTrim = trim((string) ($r['kode'] ?? ''));
+            $key = $wilTrim . '|' . $lokTrim . '|' . $kodTrim . '|' . $aktTrim;
+
+            if (!isset($kelompok[$key])) {
+                $kelompok[$key] = [
+                    'w'       => $wilTrim,
+                    'l'       => $lokTrim,
+                    'kb_nama' => $cacheKbNama[$lokUpper],
+                    'a'       => $aktTrim,
+                    'tgl'     => [],
+                    'tk'      => [],
+                ];
+            }
+
+            $ymd = $tgl->format('Y-m-d');
+            $kelompok[$key]['tgl'][$ymd] = $tgl;
+            $kelompok[$key]['tk'][$ymd] = $kelompok[$key]['tk'][$ymd] ?? 0.0;
+
+            $kodeBahan = strtoupper(trim((string) ($r['kode_bahan'] ?? '')));
+            $uomVal    = strtoupper(trim((string) ($r['uom_val'] ?? '')));
+            $descBahan = strtolower((string) ($r['deskripsi_bahan'] ?? ''));
+            $isTK = $kodeBahan === 'TK' || $uomVal === 'PRS' || strpos($descBahan, 'tenaga kerja') !== false;
+
+            $qty = kalAngka($r['qty_val'] ?? null);
+            if ($isTK && $qty !== null && $qty > 0) {
+                $kelompok[$key]['tk'][$ymd] += $qty;
             }
         }
-
-        if (!array_key_exists($lokUpper, $cacheKbNama)) {
-            $cacheKbNama[$lokUpper] = $labelKasbunLokasi($lokTrim);
-        }
-
-        $wilTrim = trim((string) ($r['wilayah'] ?? ''));
-        $aktTrim = trim((string) ($r['deskripsi'] ?? ''));
-        $kodTrim = trim((string) ($r['kode'] ?? ''));
-        $key = $wilTrim . '|' . $lokTrim . '|' . $kodTrim . '|' . $aktTrim;
-
-        if (!isset($kelompok[$key])) {
-            $kelompok[$key] = [
-                'w'       => $wilTrim,
-                'l'       => $lokTrim,
-                'kb_nama' => $cacheKbNama[$lokUpper],
-                'a'       => $aktTrim,
-                'tgl'     => [],
-                'tk'      => [],
-            ];
-        }
-
-        $ymd = $tgl->format('Y-m-d');
-        $kelompok[$key]['tgl'][$ymd] = $tgl;
-        $kelompok[$key]['tk'][$ymd] = $kelompok[$key]['tk'][$ymd] ?? 0.0;
-
-        $kodeBahan = strtoupper(trim((string) ($r['kode_bahan'] ?? '')));
-        $uomVal    = strtoupper(trim((string) ($r['uom_val'] ?? '')));
-        $descBahan = strtolower((string) ($r['deskripsi_bahan'] ?? ''));
-        $isTK = $kodeBahan === 'TK' || $uomVal === 'PRS' || strpos($descBahan, 'tenaga kerja') !== false;
-
-        $qty = kalAngka($r['qty_val'] ?? null);
-        if ($isTK && $qty !== null && $qty > 0) {
-            $kelompok[$key]['tk'][$ymd] += $qty;
-        }
+    } catch (Throwable $e) {
+        $kelompok = [];
     }
 
     $hari = [];
@@ -319,6 +409,9 @@ function ambilKalenderRencana(PDO $pdo, string $colTgl, string $bulan, string $w
     foreach ($kelompok as $kg) {
         ksort($kg['tgl']);
         $daftar = array_values($kg['tgl']);
+        if (empty($daftar)) {
+            continue;
+        }
 
         // Pecah menjadi rangkaian pekerjaan
         $episodes = [[$daftar[0]]];
@@ -425,7 +518,6 @@ function ambilKalenderRencana(PDO $pdo, string $colTgl, string $bulan, string $w
         return $c !== 0 ? $c : strnatcasecmp($x['kg']['l'], $y['kg']['l']);
     });
     $terpakai = [];   // grup => tanggal => jumlah lokasi yang sedang dikerjakan
-    $adaCustom = false;
     foreach ($jobs as $jb) {
         $kg = $jb['kg'];
         $tkt = (int) $jb['tka'];
@@ -441,7 +533,6 @@ function ambilKalenderRencana(PDO $pdo, string $colTgl, string $bulan, string $w
         if ($tkHariPakai > 0 && $tkt > 0) {
             $durasi = max(1, min(KAL_MAKS_DURASI_HARI, (int) ceil($tkt / $tkHariPakai)));
             $custom = true;
-            $adaCustom = true;
         }
 
         // Tanpa antrian & tanpa perubahan TK (dasar pembanding +/- hari)
@@ -520,9 +611,11 @@ function ambilKalenderRencana(PDO $pdo, string $colTgl, string $bulan, string $w
     $mundur = 0; $maju = 0;
     foreach ($hari as $daftarHari) {
         foreach ($daftarHari as $e) {
-            $kb = $e['w'] . '|' . $e['l'] . '|' . $e['a'] . '|' . $e['m'];
+            $mRef = $e['m'] ?? '';
+            $kb = $e['w'] . '|' . $e['l'] . '|' . $e['a'] . '|' . $mRef;
             if (!isset($blok[$e['j']][$kb]) && $e['j'] === 'rencana') {
-                if ($e['gs'] > 0) { $mundur++; } elseif ($e['gs'] < 0) { $maju++; }
+                $gs = (int) ($e['gs'] ?? 0);
+                if ($gs > 0) { $mundur++; } elseif ($gs < 0) { $maju++; }
             }
             $blok[$e['j']][$kb] = true;
         }
@@ -536,15 +629,77 @@ function ambilKalenderRencana(PDO $pdo, string $colTgl, string $bulan, string $w
     ];
     usort($terlambat, fn($x, $y) => $y['hari'] <=> $x['hari']);
 
+    $liburBulan = array_filter($libur, fn($tgl) => $tgl >= $awalStr && $tgl <= $akhirStr, ARRAY_FILTER_USE_KEY);
+    $grid = kalBangunGridBulan($awalBulan, $hariIniStr, $hari, $liburBulan);
+
     return [
         'bulan'         => $bulan,
+        'label_bulan'   => $labelBulan,
+        'first_dow'     => (int) $awalBulan->format('w'),
+        'days_in_month' => (int) $awalBulan->format('t'),
         'hari_ini'      => $hariIniStr,
         'siklus'        => $siklus,
         'mandor'        => $mandor,
         'ringkas'       => $ringkas,
         'hari'          => $hari,
+        'grid'          => $grid,
         'terlambat'     => $terlambat,
         'batas_rencana' => $batasRencana->format('Y-m-d'),
-        'libur'         => array_filter($libur, fn($tgl) => $tgl >= $awalStr && $tgl <= $akhirStr, ARRAY_FILTER_USE_KEY),
+        'libur'         => $liburBulan,
     ];
+}
+
+// Jika file ini dipanggil langsung via HTTP (bukan di-include oleh index.php), balas JSON bersih
+if (basename($_SERVER['SCRIPT_FILENAME'] ?? '') === basename(__FILE__)) {
+    if (!headers_sent()) {
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store, no-cache, must-revalidate');
+    }
+    $pdo = null;
+    foreach ([__DIR__ . '/config/database.php', __DIR__ . '/koneksi.php', __DIR__ . '/db.php'] as $cand) {
+        if (is_file($cand)) {
+            require_once $cand;
+            if (isset($pdo) && $pdo instanceof PDO) {
+                break;
+            }
+        }
+    }
+    if (!($pdo instanceof PDO)) {
+        try {
+            $pdo = new PDO(
+                'mysql:host=' . (getenv('DB_HOST') ?: '127.0.0.1') . ';dbname=' . (getenv('DB_NAME') ?: 'aktivitas_wilayah2') . ';charset=utf8mb4',
+                getenv('DB_USER') ?: 'root',
+                getenv('DB_PASS') ?: '',
+                [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]
+            );
+        } catch (Throwable $e) {
+            $awal = DateTimeImmutable::createFromFormat('!Y-m', (string) ($_GET['bulan'] ?? $_GET['month'] ?? date('Y-m')))
+                ?: (new DateTimeImmutable('today'))->modify('first day of this month');
+            echo json_encode([
+                'ok'            => false,
+                'message'       => 'Koneksi DB gagal: ' . $e->getMessage(),
+                'bulan'         => $awal->format('Y-m'),
+                'label_bulan'   => kalLabelBulan($awal),
+                'first_dow'     => (int) $awal->format('w'),
+                'days_in_month' => (int) $awal->format('t'),
+                'hari_ini'      => (new DateTimeImmutable('today'))->format('Y-m-d'),
+                'grid'          => kalBangunGridBulan($awal, (new DateTimeImmutable('today'))->format('Y-m-d'), [], []),
+                'hari'          => [],
+                'ringkas'       => ['realisasi' => 0, 'rencana' => 0, 'terlambat' => 0, 'mundur' => 0, 'maju' => 0],
+                'terlambat'     => [],
+            ]);
+            exit;
+        }
+    }
+
+    $bulan     = (string) ($_GET['bulan'] ?? $_GET['month'] ?? date('Y-m'));
+    $wilayah   = (string) ($_GET['wilayah'] ?? '');
+    $aktivitas = (string) ($_GET['aktivitas'] ?? '');
+    $siklus    = (int) ($_GET['siklus'] ?? 30);
+    $colTgl    = (string) ($_GET['col_tgl'] ?? 'a.tanggal');
+
+    $data = ambilKalenderRencana($pdo, $colTgl, $bulan, $wilayah, $aktivitas, $siklus);
+    $data['ok'] = true;
+    echo json_encode($data);
+    exit;
 }
