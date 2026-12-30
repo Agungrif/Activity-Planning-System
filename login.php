@@ -160,12 +160,6 @@ function resolveLoginFaviconMeta(?string $logoSrc): array {
 $logoSrc = resolveLoginLogoSrc();
 $faviconMeta = resolveLoginFaviconMeta($logoSrc);
 
-/**
- * Latar foto: letakkan foto kebun nanas di salah satu lokasi berikut
- * (nama file: bg-login.jpg / .jpeg / .png / .webp), otomatis terdeteksi.
- *   assets/bg-login.jpg   |   assets/img/bg-login.jpg   |   assets/images/bg-login.jpg
- * Jika tidak ada, dipakai gambar daun nanas cadangan (digambar lewat SVG).
- */
 function resolveLoginBgSrc(): ?string {
     $baseDir = __DIR__;
     foreach (['assets', 'assets/img', 'assets/images', 'assets/js', 'assets/css'] as $dir) {
@@ -181,7 +175,6 @@ function resolveLoginBgSrc(): ?string {
         }
     }
 
-    // Cadangan: cari di seluruh subfolder assets/ (folder mana pun)
     $scanBase = $baseDir . DIRECTORY_SEPARATOR . 'assets';
     if (is_dir($scanBase)) {
         $iterator = new RecursiveIteratorIterator(
@@ -201,7 +194,6 @@ function resolveLoginBgSrc(): ?string {
     return null;
 }
 
-/** Gambar cadangan: helai daun nanas bersilangan (hasil tetap sama setiap dimuat). */
 function loginLeafArt(bool $mandiri = false): string {
     $seed = 20261216;
     $rnd = function () use (&$seed): float {
@@ -245,7 +237,6 @@ function loginLeafArt(bool $mandiri = false): string {
     $out .= '<defs><filter id="kabur" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="3"/></filter></defs>';
     $out .= '<rect width="1600" height="1600" fill="#1d2a0d"/>';
 
-    // Lapisan belakang: gelap & sedikit kabur (memberi kedalaman)
     $out .= '<g filter="url(#kabur)">';
     for ($i = 0; $i < 190; $i++) {
         $arah  = $rnd() < 0.55 ? -1 : 1;
@@ -255,7 +246,6 @@ function loginLeafArt(bool $mandiri = false): string {
     }
     $out .= '</g>';
 
-    // Lapisan depan: lebih terang & tajam
     $out .= '<g>';
     for ($i = 0; $i < 520; $i++) {
         $arah  = $rnd() < 0.5 ? -1 : 1;
@@ -276,12 +266,11 @@ $bgSrc = resolveLoginBgSrc();
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
-    <title>Masuk | Activity Planning System — Estate Plantation Group 1</title>
+    <title>Masuk | Estate Plantation Group 1 · Activity Planning System</title>
     <link rel="icon" type="<?= htmlspecialchars($faviconMeta['type'], ENT_QUOTES, 'UTF-8') ?>" href="<?= htmlspecialchars($faviconMeta['href'], ENT_QUOTES, 'UTF-8') ?>">
     <link rel="shortcut icon" type="<?= htmlspecialchars($faviconMeta['type'], ENT_QUOTES, 'UTF-8') ?>" href="<?= htmlspecialchars($faviconMeta['href'], ENT_QUOTES, 'UTF-8') ?>">
     <link rel="apple-touch-icon" href="<?= htmlspecialchars($faviconMeta['href'], ENT_QUOTES, 'UTF-8') ?>">
 
-    <!-- Terapkan tema tersimpan sebelum halaman tampil (mencegah kedip putih) -->
     <script>
     (function () {
         var theme = 'light';
@@ -303,78 +292,29 @@ $bgSrc = resolveLoginBgSrc();
             --ggf-green-dark: #145b25;
             --ggf-green-soft: #edf6ef;
             --ggf-gold: #f5b800;
-            --ggf-gold-soft: #fff8dc;
-            --ggf-bg: #f6f8f6;
-            --ggf-surface: #ffffff;
-            --ggf-text: #1c2b22;
-            --ggf-muted: #64746b;
-            --ggf-line: #dce5de;
-
-            /* Turunan untuk tema */
-            --page-bg: radial-gradient(circle at top left, #eef6f0 0%, #f6f8f6 42%, #f2f6f3 100%);
-            --header-bg: rgba(255, 255, 255, 0.82);
-            --bg-overlay: linear-gradient(180deg, rgba(12, 30, 14, 0.46) 0%, rgba(12, 30, 14, 0.30) 38%, rgba(12, 30, 14, 0.52) 100%);
-            --heading: #145b25;
-            --field-bg: #fafcfb;
-            --field-bg-focus: #ffffff;
-            --pill-bg: #ffffff;
-            --pill-text: #145b25;
-            --gold-text: #5c4300;
-            --gold-line: #f2dc86;
-            --err-bg: #fdecea;
-            --err-text: #9e2a22;
-            --err-line: #f5c2be;
-            --card-shadow: 0 2px 4px rgba(20, 91, 37, 0.06), 0 18px 48px rgba(20, 91, 37, 0.12);
-            --soft-shadow: 0 1px 2px rgba(20, 91, 37, 0.05), 0 6px 18px rgba(20, 91, 37, 0.06);
-            --ring: rgba(30, 126, 52, 0.18);
-
-            /* Warna kartu fitur */
-            --c1-tint: #e3f4e8; --c1-icon: #d8f0df; --c1-text: #146c2b;
-            --c2-tint: #e4ecfd; --c2-icon: #dbe6fc; --c2-text: #1d4fd8;
-            --c3-tint: #dcf5ef; --c3-icon: #d0f0e8; --c3-text: #0b7a62;
-            --c4-tint: #fff3cf; --c4-icon: #ffeab0; --c4-text: #8a6200;
-
-            /* Token iOS */
+            --ggf-text: #ffffff;
+            --ggf-muted: rgba(255, 255, 255, 0.86);
+            --glass-bg: rgba(14, 34, 19, 0.36);
+            --glass-border: rgba(255, 255, 255, 0.24);
+            --input-bg: rgba(255, 255, 255, 0.14);
+            --input-focus: rgba(12, 30, 16, 0.56);
+            --err-bg: rgba(153, 27, 27, 0.82);
+            --err-text: #fff5f5;
+            --err-line: rgba(254, 202, 202, 0.45);
+            --ring: rgba(245, 184, 0, 0.42);
             --ios-ease: cubic-bezier(0.32, 0.72, 0, 1);
             --ios-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-            --ios-hairline: 0.5px;
             --safe-top: env(safe-area-inset-top, 0px);
             --safe-bottom: env(safe-area-inset-bottom, 0px);
             --safe-left: env(safe-area-inset-left, 0px);
             --safe-right: env(safe-area-inset-right, 0px);
         }
 
-        /* Tema gelap */
         :root[data-theme="dark"] {
-            --ggf-green-soft: #1a3324;
-            --ggf-gold-soft: #3a3114;
-            --ggf-bg: #0e1712;
-            --ggf-surface: #15231b;
-            --ggf-text: #e8f1ea;
-            --ggf-muted: #9db3a4;
-            --ggf-line: #274033;
-
-            --page-bg: radial-gradient(circle at top left, #14261b 0%, #0e1712 46%, #0b130f 100%);
-            --header-bg: rgba(17, 29, 22, 0.78);
-            --bg-overlay: linear-gradient(180deg, rgba(5, 12, 7, 0.72) 0%, rgba(5, 12, 7, 0.62) 38%, rgba(5, 12, 7, 0.80) 100%);
-            --heading: #6fd28a;
-            --field-bg: #101c15;
-            --field-bg-focus: #14241a;
-            --pill-bg: #15231b;
-            --pill-text: #8fe3a6;
-            --gold-text: #ffd966;
-            --gold-line: #5b4a14;
-            --err-bg: #3a1a18;
-            --err-text: #ffb4ad;
-            --err-line: #6b2f2b;
-            --card-shadow: 0 2px 4px rgba(0, 0, 0, 0.35), 0 18px 48px rgba(0, 0, 0, 0.45);
-            --soft-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 18px rgba(0, 0, 0, 0.3);
-            --ring: rgba(111, 210, 138, 0.28);
-
-            --c1-tint: #173a24; --c1-icon: #1d4a2d; --c1-text: #7ee09a;
-            --c2-tint: #182b52; --c2-icon: #1f3a70; --c2-text: #9bb8ff;
-            --c3-tint: #12392f; --c3-icon: #174a3d; --c3-text: #6fe0c4;
-            --c4-tint: #3d3210; --c4-icon: #52430f; --c4-text: #ffd966;
+            --glass-bg: rgba(8, 18, 11, 0.52);
+            --glass-border: rgba(255, 255, 255, 0.18);
+            --input-bg: rgba(0, 0, 0, 0.28);
+            --input-focus: rgba(0, 0, 0, 0.48);
         }
 
         *, *::before, *::after {
@@ -382,63 +322,37 @@ $bgSrc = resolveLoginBgSrc();
             -webkit-tap-highlight-color: transparent;
         }
 
-        html {
-            -webkit-text-size-adjust: 100%;
-            text-size-adjust: 100%;
-            max-width: 100%;
+        html, body {
+            margin: 0;
+            min-height: 100vh;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
+            color: var(--ggf-text);
             overflow-x: clip;
+            -webkit-font-smoothing: antialiased;
         }
 
         body {
-            margin: 0;
-            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
-            background: var(--page-bg);
-            background-attachment: fixed;
-            color: var(--ggf-text);
-            font-size: 14px;
-            line-height: 1.5;
-            min-height: 100vh;
             display: flex;
             flex-direction: column;
-            position: relative;
-            max-width: 100%;
-            overflow-x: clip;
-            -webkit-font-smoothing: antialiased;
-            -moz-osx-font-smoothing: grayscale;
-            text-rendering: optimizeLegibility;
-            transition: background-color 0.4s var(--ios-ease), color 0.4s var(--ios-ease);
+            background: #132214;
         }
 
-        /* ---------- Latar belakang (foto / gambar daun nanas) ---------- */
+        /* Background kebun nanas full bersih tanpa efek abu-abu */
         .bg-layer {
-            position: absolute;
+            position: fixed;
             inset: 0;
             z-index: 0;
             pointer-events: none;
-            overflow: hidden;
             background-color: #1d2a0d;
-            transform: translateZ(0);
-            backface-visibility: hidden;
             background-size: cover;
             background-position: center;
             background-repeat: no-repeat;
         }
 
         .bg-layer .bg-art {
-            position: absolute;
-            inset: 0;
             width: 100%;
             height: 100%;
             display: block;
-        }
-
-        /* Lapisan gelap tipis agar teks putih tetap terbaca, mengikuti tema terang/gelap */
-        .bg-layer::after {
-            content: "";
-            position: absolute;
-            inset: 0;
-            background: var(--bg-overlay);
-            transition: background 0.4s var(--ios-ease);
         }
 
         .portal-header,
@@ -448,318 +362,245 @@ $bgSrc = resolveLoginBgSrc();
             z-index: 1;
         }
 
-        ::selection {
-            background: var(--ggf-green-soft);
-            color: var(--heading);
-        }
-
-        svg.ico {
-            width: 20px;
-            height: 20px;
-            fill: none;
-            stroke: currentColor;
-            stroke-width: 1.8;
-            stroke-linecap: round;
-            stroke-linejoin: round;
-            flex-shrink: 0;
-        }
-
-        /* ---------- Header ---------- */
+        /* Header melayang transparan */
         .portal-header {
-            background: var(--header-bg);
-            -webkit-backdrop-filter: saturate(180%) blur(24px);
-            backdrop-filter: saturate(180%) blur(24px);
-            border-bottom: var(--ios-hairline) solid var(--ggf-line);
-            padding: calc(10px + var(--safe-top)) max(24px, var(--safe-right)) 10px max(24px, var(--safe-left));
-            min-height: 74px;
+            padding: calc(18px + var(--safe-top)) max(28px, var(--safe-right)) 12px max(28px, var(--safe-left));
             display: flex;
             justify-content: space-between;
             align-items: center;
             gap: 16px;
-            position: sticky;
-            top: 0;
-            z-index: 40;
         }
 
         .header-brand {
             display: flex;
             align-items: center;
-            gap: 12px;
+            gap: 14px;
             text-decoration: none;
-            color: inherit;
-            min-width: 0;
-        }
-
-        .header-logo {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            flex-shrink: 0;
-            overflow: visible;
+            color: #ffffff;
+            text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
         }
 
         .header-logo img {
-            background: transparent;
-            width: 64px;
+            width: 76px;
             height: auto;
-            max-height: none;
             display: block;
             object-fit: contain;
+            filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.45));
         }
-
-        .header-titles { min-width: 0; }
 
         .header-titles .row {
             display: flex;
             align-items: center;
             gap: 8px;
+            flex-wrap: wrap;
         }
 
         .header-titles strong {
-            display: block;
-            font-size: 15px;
+            font-size: 16.5px;
             font-weight: 800;
             letter-spacing: -0.02em;
-            color: var(--ggf-text);
             line-height: 1.25;
-            white-space: nowrap;
         }
 
         .tag-pg {
-            background: var(--ggf-green-soft);
-            color: var(--pill-text);
-            border: var(--ios-hairline) solid var(--ggf-line);
+            background: rgba(245, 184, 0, 0.92);
+            color: #162419;
             padding: 1px 9px;
             border-radius: 999px;
             font-size: 11px;
-            font-weight: 700;
+            font-weight: 800;
         }
 
         .header-titles span.sub {
             display: block;
-            font-size: 12px;
-            color: var(--ggf-muted);
-            margin-top: 1px;
-            letter-spacing: -0.005em;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: rgba(255, 255, 255, 0.92);
+            margin-top: 2px;
         }
 
         .header-actions {
             display: flex;
             align-items: center;
             gap: 10px;
-            flex-shrink: 0;
         }
 
         .header-badge {
             display: inline-flex;
             align-items: center;
             gap: 8px;
-            min-height: 42px;
-            padding: 0 16px;
-            background: var(--pill-bg);
-            color: var(--ggf-text);
-            border: var(--ios-hairline) solid var(--ggf-line);
+            height: 40px;
+            padding: 0 15px;
             border-radius: 999px;
-            font-size: 13px;
+            font-size: 12.5px;
             font-weight: 600;
-            letter-spacing: -0.01em;
-            box-shadow: var(--soft-shadow);
+            color: #ffffff;
+            background: rgba(12, 28, 16, 0.34);
+            border: 1px solid rgba(255, 255, 255, 0.24);
+            -webkit-backdrop-filter: blur(10px);
+            backdrop-filter: blur(10px);
         }
 
-        .header-badge svg { color: var(--heading); }
-
         .theme-btn {
-            width: 42px;
-            height: 42px;
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            border: 1px solid rgba(255, 255, 255, 0.24);
+            background: rgba(12, 28, 16, 0.34);
+            color: #ffffff;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            background: var(--pill-bg);
-            color: var(--ggf-text);
-            border: var(--ios-hairline) solid var(--ggf-line);
-            border-radius: 50%;
             cursor: pointer;
-            padding: 0;
-            box-shadow: var(--soft-shadow);
-            transition: transform 0.25s var(--ios-spring), background-color 0.25s var(--ios-ease);
+            -webkit-backdrop-filter: blur(10px);
+            backdrop-filter: blur(10px);
+            transition: transform 0.25s var(--ios-spring), background-color 0.2s ease;
         }
 
-        .theme-btn:hover { background: var(--ggf-green-soft); }
-        .theme-btn:active { transform: scale(0.9); }
-        .theme-btn:focus-visible {
-            outline: none;
-            box-shadow: 0 0 0 4px var(--ring);
-        }
-
+        .theme-btn:hover { background: rgba(30, 126, 52, 0.55); }
+        .theme-btn:active { transform: scale(0.92); }
         .theme-btn .i-sun { display: none; }
         :root[data-theme="dark"] .theme-btn .i-sun { display: block; }
         :root[data-theme="dark"] .theme-btn .i-moon { display: none; }
 
-        /* ---------- Konten ---------- */
+        svg.ico {
+            width: 19px;
+            height: 19px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.85;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            flex-shrink: 0;
+        }
+
+        /* Layout utama */
         .main-center {
             flex: 1;
             width: 100%;
-            max-width: 1080px;
+            max-width: 1120px;
             margin: 0 auto;
-            padding: 40px max(20px, var(--safe-right)) 40px max(20px, var(--safe-left));
+            padding: 24px max(24px, var(--safe-right)) 32px max(24px, var(--safe-left));
             display: flex;
             flex-direction: column;
-            align-items: center;
-        }
-
-        @keyframes ios-rise {
-            from { opacity: 0; transform: translateY(14px) scale(0.985); }
-            to   { opacity: 1; transform: translateY(0) scale(1); }
-        }
-        @keyframes ios-drop {
-            from { opacity: 0; transform: translateY(-6px); }
-            to   { opacity: 1; transform: translateY(0); }
+            justify-content: center;
+            gap: 26px;
         }
 
         .hero {
             text-align: center;
-            margin-bottom: 26px;
-            animation: ios-rise 0.6s var(--ios-ease) both;
+            animation: iosRise 0.6s var(--ios-ease) both;
         }
 
         .hero-pill {
             display: inline-flex;
             align-items: center;
-            gap: 9px;
-            background: var(--pill-bg);
-            color: var(--pill-text);
-            border: var(--ios-hairline) solid var(--ggf-line);
-            padding: 8px 18px;
+            gap: 8px;
+            padding: 6px 15px;
             border-radius: 999px;
-            font-size: 13px;
-            font-weight: 600;
-            letter-spacing: -0.01em;
-            box-shadow: var(--soft-shadow);
-            margin-bottom: 18px;
+            font-size: 12.5px;
+            font-weight: 700;
+            color: #fff8dc;
+            background: rgba(14, 34, 19, 0.42);
+            border: 1px solid rgba(245, 184, 0, 0.45);
+            -webkit-backdrop-filter: blur(8px);
+            backdrop-filter: blur(8px);
+            margin-bottom: 12px;
         }
 
         .hero-pill .dot {
             width: 8px;
             height: 8px;
             border-radius: 50%;
-            background: var(--ggf-green);
-            box-shadow: 0 0 0 4px var(--ring);
+            background: var(--ggf-gold);
         }
 
         .hero h1 {
-            margin: 0 0 10px;
+            margin: 0 0 8px;
             font-size: 38px;
             line-height: 1.12;
-            font-weight: 800;
-            letter-spacing: -0.035em;
+            font-weight: 850;
+            letter-spacing: -0.03em;
             color: #ffffff;
-            text-shadow: 0 2px 4px rgba(0, 0, 0, 0.35), 0 8px 28px rgba(0, 0, 0, 0.35);
+            text-shadow: 0 3px 16px rgba(0, 0, 0, 0.62);
         }
 
         .hero h1 span { color: var(--ggf-gold); }
 
         .hero p {
             margin: 0 auto;
-            max-width: 560px;
+            max-width: 600px;
             font-size: 14.5px;
-            font-weight: 500;
-            line-height: 1.6;
-            letter-spacing: -0.01em;
             color: rgba(255, 255, 255, 0.96);
-            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 4px 16px rgba(0, 0, 0, 0.35);
+            text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
         }
 
-        /* ---------- Kartu login ---------- */
+        /* Kartu login kaca bening */
         .login-card {
             width: 100%;
-            max-width: 440px;
-            background: var(--ggf-surface);
-            border: var(--ios-hairline) solid var(--ggf-line);
-            border-radius: 28px;
-            padding: 30px 30px 26px;
-            box-shadow: var(--card-shadow);
-            position: relative;
-            overflow: hidden;
-            animation: ios-rise 0.6s 0.08s var(--ios-ease) both;
-            transition: background-color 0.4s var(--ios-ease), border-color 0.4s var(--ios-ease);
+            max-width: 430px;
+            margin: 0 auto;
+            background: var(--glass-bg);
+            -webkit-backdrop-filter: blur(18px) saturate(150%);
+            backdrop-filter: blur(18px) saturate(150%);
+            border: 1px solid var(--glass-border);
+            border-radius: 26px;
+            padding: 28px 28px 24px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+            animation: iosRise 0.65s 0.08s var(--ios-ease) both;
         }
-
-        /* Sentuhan warna di pojok kartu, seperti kartu portal */
-        .login-card::before {
-            content: "";
-            position: absolute;
-            right: -70px;
-            top: -70px;
-            width: 220px;
-            height: 220px;
-            border-radius: 50%;
-            background: var(--c1-tint);
-            opacity: 0.85;
-            pointer-events: none;
-        }
-
-        .login-card > * { position: relative; }
 
         .card-head {
             display: flex;
             align-items: center;
-            gap: 14px;
-            margin-bottom: 22px;
+            gap: 13px;
+            margin-bottom: 20px;
         }
 
         .card-icon {
-            width: 52px;
-            height: 52px;
-            border-radius: 16px;
+            width: 48px;
+            height: 48px;
+            border-radius: 15px;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            background: var(--c1-icon);
-            color: var(--c1-text);
-            border: var(--ios-hairline) solid var(--ggf-line);
+            background: rgba(245, 184, 0, 0.18);
+            border: 1px solid rgba(245, 184, 0, 0.45);
+            color: var(--ggf-gold);
             flex-shrink: 0;
         }
 
-        .card-icon svg.ico { width: 26px; height: 26px; }
-
         .card-head h2 {
             margin: 0;
-            font-size: 21px;
+            font-size: 20px;
             font-weight: 800;
-            letter-spacing: -0.03em;
-            color: var(--ggf-text);
+            color: #ffffff;
         }
 
         .card-head p {
             margin: 2px 0 0;
-            font-size: 13px;
+            font-size: 12.5px;
             color: var(--ggf-muted);
-            letter-spacing: -0.005em;
         }
 
         .alert-error {
-            display: flex;
-            gap: 9px;
-            align-items: flex-start;
             background: var(--err-bg);
             color: var(--err-text);
-            border: var(--ios-hairline) solid var(--err-line);
-            border-radius: 16px;
-            padding: 12px 15px;
+            border: 1px solid var(--err-line);
+            border-radius: 14px;
+            padding: 11px 14px;
             font-size: 13px;
-            margin-bottom: 18px;
-            animation: ios-drop 0.4s var(--ios-ease) both;
+            margin-bottom: 16px;
         }
 
-        .form-group { margin-bottom: 16px; }
+        .form-group { margin-bottom: 15px; }
 
         .form-group label {
             display: block;
-            font-size: 13px;
+            font-size: 12.5px;
             font-weight: 600;
-            letter-spacing: -0.005em;
-            margin-bottom: 7px;
-            color: var(--ggf-text);
+            margin-bottom: 6px;
+            color: rgba(255, 255, 255, 0.94);
         }
 
         .input-wrap {
@@ -770,243 +611,225 @@ $bgSrc = resolveLoginBgSrc();
 
         .input-icon {
             position: absolute;
-            left: 15px;
-            color: var(--ggf-muted);
+            left: 14px;
+            color: rgba(255, 255, 255, 0.78);
             pointer-events: none;
             display: inline-flex;
-            transition: color 0.25s var(--ios-ease);
         }
-
-        .input-icon svg.ico { width: 18px; height: 18px; }
-
-        .input-wrap:focus-within .input-icon { color: var(--heading); }
 
         .input-wrap input {
             width: 100%;
-            min-height: 52px;
-            padding: 12px 48px 12px 44px;
-            border: var(--ios-hairline) solid var(--ggf-line);
-            border-radius: 16px;
+            min-height: 50px;
+            padding: 11px 46px 11px 42px;
+            border-radius: 15px;
+            border: 1px solid rgba(255, 255, 255, 0.26);
+            background: var(--input-bg);
+            color: #ffffff;
             font-family: inherit;
             font-size: 14.5px;
-            letter-spacing: -0.01em;
-            color: var(--ggf-text);
-            background: var(--field-bg);
-            -webkit-appearance: none;
-            appearance: none;
-            transition:
-                border-color 0.25s var(--ios-ease),
-                box-shadow 0.25s var(--ios-ease),
-                background-color 0.25s var(--ios-ease);
+            transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
         }
 
-        .input-wrap input::placeholder {
-            color: var(--ggf-muted);
-            opacity: 0.8;
-        }
+        .input-wrap input::placeholder { color: rgba(255, 255, 255, 0.66); }
 
         .input-wrap input:focus {
             outline: none;
-            background: var(--field-bg-focus);
-            border: 1px solid var(--ggf-green);
-            box-shadow: 0 0 0 3.5px var(--ring);
-        }
-
-        /* Hilangkan warna kuning bawaan autofill agar tetap rapi di tema gelap */
-        .input-wrap input:-webkit-autofill {
-            -webkit-text-fill-color: var(--ggf-text);
-            box-shadow: 0 0 0 100px var(--field-bg) inset;
+            background: var(--input-focus);
+            border-color: var(--ggf-gold);
+            box-shadow: 0 0 0 3px var(--ring);
         }
 
         .toggle-pass {
             position: absolute;
             right: 8px;
-            width: 38px;
-            height: 38px;
+            width: 36px;
+            height: 36px;
+            border: 0;
+            border-radius: 50%;
+            background: transparent;
+            color: rgba(255, 255, 255, 0.85);
+            cursor: pointer;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            background: none;
-            border: 0;
-            border-radius: 50%;
-            color: var(--ggf-muted);
-            cursor: pointer;
-            padding: 0;
-            transition: background-color 0.25s var(--ios-ease), transform 0.2s var(--ios-ease);
         }
 
-        .toggle-pass svg.ico { width: 18px; height: 18px; }
-        .toggle-pass:hover { background: var(--ggf-green-soft); }
-        .toggle-pass:active { transform: scale(0.9); }
         .toggle-pass .i-off { display: none; }
         .toggle-pass.is-visible .i-on { display: none; }
         .toggle-pass.is-visible .i-off { display: block; }
 
         .btn-submit {
             width: 100%;
-            min-height: 52px;
-            padding: 12px 18px;
-            background: linear-gradient(180deg, #228c3a 0%, var(--ggf-green) 100%);
-            color: #ffffff;
+            min-height: 50px;
             border: 0;
-            border-radius: 16px;
+            border-radius: 15px;
+            background: linear-gradient(180deg, #279c43 0%, var(--ggf-green-dark) 100%);
+            color: #ffffff;
             font-family: inherit;
             font-size: 15px;
             font-weight: 700;
-            letter-spacing: -0.01em;
             cursor: pointer;
-            margin-top: 8px;
-            box-shadow: 0 2px 4px rgba(30, 126, 52, 0.2), 0 10px 22px rgba(30, 126, 52, 0.22);
-            -webkit-user-select: none;
-            user-select: none;
-            transition:
-                transform 0.2s var(--ios-ease),
-                opacity 0.2s var(--ios-ease),
-                background 0.25s var(--ios-ease),
-                box-shadow 0.25s var(--ios-ease);
+            margin-top: 6px;
+            box-shadow: 0 10px 24px rgba(10, 40, 18, 0.42);
+            transition: transform 0.2s var(--ios-ease), filter 0.2s ease;
         }
 
-        .btn-submit:hover {
-            background: linear-gradient(180deg, var(--ggf-green) 0%, var(--ggf-green-dark) 100%);
-        }
-        .btn-submit:active { transform: scale(0.97); opacity: 0.9; }
-        .btn-submit:focus-visible {
-            outline: none;
-            box-shadow: 0 0 0 4px var(--ring);
-        }
+        .btn-submit:hover { filter: brightness(1.07); transform: translateY(-1px); }
+        .btn-submit:active { transform: scale(0.98); }
 
         .login-note {
-            margin-top: 20px;
-            padding-top: 16px;
-            border-top: var(--ios-hairline) solid var(--ggf-line);
+            margin-top: 16px;
+            padding-top: 14px;
+            border-top: 1px solid rgba(255, 255, 255, 0.16);
             text-align: center;
-            font-size: 12.5px;
-            letter-spacing: -0.005em;
+            font-size: 12px;
             color: var(--ggf-muted);
         }
 
-        /* ---------- Kartu fitur ---------- */
+        /* 4 kartu fitur transparan */
         .features {
-            width: 100%;
             display: grid;
             grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 14px;
-            margin-top: 30px;
+            gap: 12px;
         }
 
         .feat {
-            position: relative;
-            overflow: hidden;
-            background: var(--ggf-surface);
-            border: var(--ios-hairline) solid var(--ggf-line);
-            border-radius: 22px;
-            padding: 18px;
-            box-shadow: var(--soft-shadow);
-            animation: ios-rise 0.6s var(--ios-ease) both;
-            transition: transform 0.3s var(--ios-ease), box-shadow 0.3s var(--ios-ease), background-color 0.4s var(--ios-ease);
+            background: var(--glass-bg);
+            -webkit-backdrop-filter: blur(14px);
+            backdrop-filter: blur(14px);
+            border: 1px solid var(--glass-border);
+            border-radius: 20px;
+            padding: 16px;
+            animation: iosRise 0.65s var(--ios-ease) both;
         }
-
-        .feat:nth-child(1) { animation-delay: 0.16s; --tint: var(--c1-tint); --icon: var(--c1-icon); --txt: var(--c1-text); }
-        .feat:nth-child(2) { animation-delay: 0.22s; --tint: var(--c2-tint); --icon: var(--c2-icon); --txt: var(--c2-text); }
-        .feat:nth-child(3) { animation-delay: 0.28s; --tint: var(--c3-tint); --icon: var(--c3-icon); --txt: var(--c3-text); }
-        .feat:nth-child(4) { animation-delay: 0.34s; --tint: var(--c4-tint); --icon: var(--c4-icon); --txt: var(--c4-text); }
-
-        .feat::before {
-            content: "";
-            position: absolute;
-            right: -46px;
-            top: -46px;
-            width: 130px;
-            height: 130px;
-            border-radius: 50%;
-            background: var(--tint);
-            pointer-events: none;
-        }
-
-        .feat > * { position: relative; }
 
         .feat-icon {
-            width: 44px;
-            height: 44px;
-            border-radius: 14px;
+            width: 38px;
+            height: 38px;
+            border-radius: 12px;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            background: var(--icon);
-            color: var(--txt);
-            border: var(--ios-hairline) solid var(--ggf-line);
-            margin-bottom: 14px;
+            background: rgba(245, 184, 0, 0.16);
+            color: var(--ggf-gold);
+            margin-bottom: 10px;
         }
 
         .feat h3 {
-            margin: 0 0 4px;
-            font-size: 14.5px;
+            margin: 0 0 3px;
+            font-size: 14px;
             font-weight: 800;
-            letter-spacing: -0.02em;
-            color: var(--ggf-text);
+            color: #ffffff;
         }
 
         .feat p {
             margin: 0;
-            font-size: 12.5px;
-            line-height: 1.5;
-            color: var(--ggf-muted);
-            letter-spacing: -0.005em;
-        }
-
-        @media (hover: hover) {
-            .feat:hover {
-                transform: translateY(-3px);
-                box-shadow: 0 2px 4px rgba(20, 91, 37, 0.06), 0 14px 32px rgba(20, 91, 37, 0.12);
-            }
-        }
-
-        /* ---------- Footer ---------- */
-        .login-footer {
-            padding: 15px max(24px, var(--safe-right)) calc(15px + var(--safe-bottom)) max(24px, var(--safe-left));
-            border-top: var(--ios-hairline) solid var(--ggf-line);
-            background: var(--header-bg);
-            -webkit-backdrop-filter: blur(14px);
-            backdrop-filter: blur(14px);
             font-size: 12px;
             color: var(--ggf-muted);
+        }
+
+        /* Footer transparan */
+        .login-footer {
+            padding: 12px max(28px, var(--safe-right)) calc(14px + var(--safe-bottom)) max(28px, var(--safe-left));
             display: flex;
             justify-content: space-between;
             flex-wrap: wrap;
             gap: 8px;
+            font-size: 12px;
+            color: rgba(255, 255, 255, 0.88);
+            text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
         }
 
-        /* ---------- Responsif ---------- */
+        /* Splash transisi logo GGF setelah klik Masuk */
+        .ggf-login-splash {
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+            background: radial-gradient(circle at center, rgba(20, 91, 37, 0.72) 0%, rgba(8, 20, 11, 0.90) 100%);
+            -webkit-backdrop-filter: blur(14px);
+            backdrop-filter: blur(14px);
+            transition: opacity 0.28s ease, visibility 0.28s ease;
+        }
+
+        .ggf-login-splash.is-active {
+            opacity: 1;
+            visibility: visible;
+            pointer-events: auto;
+        }
+
+        .ggf-splash-ring {
+            position: relative;
+            width: 124px;
+            height: 124px;
+            border-radius: 999px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(255, 255, 255, 0.96);
+            box-shadow: 0 0 0 10px rgba(245, 184, 0, 0.24), 0 20px 50px rgba(0, 0, 0, 0.45);
+            animation: ggfSplashPop 0.55s var(--ios-spring) both;
+        }
+
+        .ggf-splash-ring::before {
+            content: "";
+            position: absolute;
+            inset: -12px;
+            border-radius: 999px;
+            border: 2.5px solid transparent;
+            border-top-color: var(--ggf-gold);
+            border-right-color: rgba(255, 255, 255, 0.7);
+            animation: ggfSpin 1s linear infinite;
+        }
+
+        .ggf-splash-ring img {
+            width: 82px;
+            height: auto;
+            object-fit: contain;
+        }
+
+        .ggf-splash-title {
+            color: #ffffff;
+            font-size: 18px;
+            font-weight: 800;
+        }
+
+        .ggf-splash-sub {
+            color: #fff8dc;
+            font-size: 12.5px;
+        }
+
+        @keyframes iosRise {
+            from { opacity: 0; transform: translateY(14px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes ggfSplashPop {
+            0%   { opacity: 0; transform: scale(0.72); }
+            100% { opacity: 1; transform: scale(1); }
+        }
+        @keyframes ggfSpin {
+            to { transform: rotate(360deg); }
+        }
+
         @media (max-width: 960px) {
             .features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
-
         @media (max-width: 640px) {
-            .portal-header {
-                min-height: 64px;
-                padding: calc(10px + var(--safe-top)) max(16px, var(--safe-right)) 10px max(16px, var(--safe-left));
-            }
-            .header-titles strong { font-size: 14px; }
-            .header-titles span.sub { display: none; }
             .header-badge { display: none; }
-            .main-center { padding-top: 28px; padding-bottom: 28px; }
-            .hero h1 { font-size: 29px; }
-            .hero p { font-size: 13.5px; }
-            .login-card { border-radius: 24px; padding: 24px 20px 20px; }
-            .features { grid-template-columns: 1fr; gap: 12px; }
-            .login-footer {
-                padding: 12px max(16px, var(--safe-right)) calc(12px + var(--safe-bottom)) max(16px, var(--safe-left));
-            }
-            /* 16px mencegah Safari iOS zoom otomatis saat input fokus */
+            .header-logo img { width: 56px; }
+            .header-titles strong { font-size: 14px; }
+            .header-titles span.sub { font-size: 11px; }
+            .hero h1 { font-size: 28px; }
+            .login-card { padding: 22px 18px 20px; border-radius: 22px; }
+            .features { grid-template-columns: 1fr; }
             .input-wrap input { font-size: 16px; }
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-            *, *::before, *::after {
-                animation-duration: 0.01ms !important;
-                animation-delay: 0s !important;
-                transition-duration: 0.01ms !important;
-            }
         }
     </style>
 </head>
@@ -1015,21 +838,32 @@ $bgSrc = resolveLoginBgSrc();
 <?php $bgUrl = $bgSrc !== null ? $bgSrc : '?bg-art=1&v=3'; ?>
 <div class="bg-layer" style="background-image:url('<?= htmlspecialchars($bgUrl, ENT_QUOTES, 'UTF-8') ?>');" aria-hidden="true"></div>
 
+<div class="ggf-login-splash" id="ggfLoginSplash" aria-hidden="true">
+    <div class="ggf-splash-ring">
+        <?php if ($logoSrc !== null): ?>
+            <img src="<?= htmlspecialchars($logoSrc, ENT_QUOTES, 'UTF-8') ?>" alt="Logo GGF">
+        <?php else: ?>
+            <strong style="color:#145b25;font-size:24px;">GGF</strong>
+        <?php endif; ?>
+    </div>
+    <div class="ggf-splash-title">Estate Plantation Group 1 · Activity Planning System</div>
+    <div class="ggf-splash-sub">Great Giant Foods · Memverifikasi akun &amp; membuka dashboard...</div>
+</div>
+
 <header class="portal-header">
     <div class="header-brand">
         <div class="header-logo">
             <?php if ($logoSrc !== null): ?>
                 <img src="<?= htmlspecialchars($logoSrc, ENT_QUOTES, 'UTF-8') ?>" alt="Logo GGF">
             <?php else: ?>
-                <strong style="color:#1e7e34;font-size:16px;">GGF</strong>
+                <strong style="color:#f5b800;font-size:20px;">GGF</strong>
             <?php endif; ?>
         </div>
         <div class="header-titles">
             <div class="row">
-                <strong>GREAT GIANT FOODS</strong>
-                <span class="tag-pg">PG1</span>
+                <strong>Estate Plantation Group 1 &middot; Activity Planning System</strong>
             </div>
-            <span class="sub">Estate Plantation Group 1 · Activity Planning System</span>
+            <span class="sub">Great Giant Foods</span>
         </div>
     </div>
 
@@ -1069,7 +903,7 @@ $bgSrc = resolveLoginBgSrc();
             <div class="alert-error"><?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?></div>
         <?php endif; ?>
 
-        <form method="post" autocomplete="off">
+        <form method="post" autocomplete="off" id="loginForm">
             <div class="form-group">
                 <label for="username">Username</label>
                 <div class="input-wrap">
@@ -1140,7 +974,6 @@ $bgSrc = resolveLoginBgSrc();
 </footer>
 
 <script>
-// Tombol lihat/sembunyikan password
 const passInput = document.getElementById('password');
 const eyeBtn = document.getElementById('btnEye');
 eyeBtn.addEventListener('click', () => {
@@ -1148,12 +981,26 @@ eyeBtn.addEventListener('click', () => {
     eyeBtn.classList.toggle('is-visible', passInput.type === 'text');
 });
 
-// Tombol tema terang/gelap (tersimpan di browser)
 document.getElementById('btnTheme').addEventListener('click', () => {
     const root = document.documentElement;
     const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
     root.setAttribute('data-theme', next);
     try { localStorage.setItem('ggf_theme', next); } catch (e) {}
+});
+
+const loginForm = document.getElementById('loginForm');
+const splash = document.getElementById('ggfLoginSplash');
+let submittingWithSplash = false;
+
+loginForm.addEventListener('submit', (e) => {
+    if (submittingWithSplash) return;
+    if (!loginForm.checkValidity()) return;
+    e.preventDefault();
+    submittingWithSplash = true;
+    splash.classList.add('is-active');
+    setTimeout(() => {
+        loginForm.submit();
+    }, 520);
 });
 </script>
 </body>

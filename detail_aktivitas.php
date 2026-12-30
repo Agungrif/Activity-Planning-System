@@ -128,6 +128,7 @@ renderGgfHeader(
     border: 1px solid var(--ggf-line);
     border-radius: 8px;
     width: 100%;
+    position: relative;
 }
 table.det-table {
     width: 100%;
@@ -146,15 +147,43 @@ table.det-table th {
     white-space: nowrap;
     border-bottom: 2px solid #cdd9ce;
     box-shadow: 0 1px 0 #cdd9ce;
+    background-clip: padding-box;
 }
 table.det-table td {
     padding: 11px 12px;
     border-bottom: 1px solid #edf0ed;
     vertical-align: top;
     background: #fff;
+    white-space: nowrap;
+    position: relative;
+    z-index: 1;
 }
 table.det-table tbody tr:hover td {
     background: #f8fbf8;
+}
+table.det-table th.det-pin-col,
+table.det-table td.det-pin-col {
+    position: sticky;
+    background-clip: padding-box;
+}
+table.det-table th.det-pin-col {
+    z-index: 30;
+    background: var(--ggf-green-soft);
+}
+table.det-table td.det-pin-col {
+    z-index: 10;
+    background: #fff;
+}
+table.det-table tbody tr:hover td.det-pin-col {
+    background: #f8fbf8;
+}
+table.det-table th.det-pin-last,
+table.det-table td.det-pin-last {
+    border-right: 1px solid #cdd9ce;
+    box-shadow: 3px 0 8px -3px rgba(20, 91, 37, 0.18);
+}
+table.det-table th.det-pin-last {
+    box-shadow: 0 1px 0 #cdd9ce, 3px 0 8px -3px rgba(20, 91, 37, 0.18);
 }
 .det-muted {
     color: var(--ggf-muted);
@@ -240,8 +269,8 @@ table.det-table tbody tr:hover td {
         </div>
     </div>
 
-    <div class="det-table-wrap">
-        <table class="det-table">
+    <div class="det-table-wrap" data-no-pin="1">
+        <table class="det-table" data-no-pin="1">
             <thead>
                 <tr>
                     <th>No.</th>
@@ -295,5 +324,73 @@ table.det-table tbody tr:hover td {
         </table>
     </div>
 </section>
+
+<script>
+(function () {
+    var PIN_COLS = 5;
+
+    function applyDetPin5Cols() {
+        var tbl = document.querySelector('table.det-table');
+        if (!tbl) return;
+
+        var ths = Array.from(tbl.querySelectorAll('thead tr th'));
+        if (ths.length <= PIN_COLS) return;
+
+        // Bersihkan dulu bekas pin global kalau sempat jalan.
+        tbl.querySelectorAll('[data-fc-pin], .det-pin-col, .det-pin-last').forEach(function (el) {
+            el.removeAttribute('data-fc-pin');
+            el.removeAttribute('data-fc-pin-last');
+            el.classList.remove('det-pin-col', 'det-pin-last');
+            el.style.left = '';
+        });
+
+        var offsets = [];
+        var acc = 0;
+        for (var i = 0; i < PIN_COLS; i++) {
+            offsets.push(acc);
+            var w = Math.ceil(ths[i].getBoundingClientRect().width || ths[i].offsetWidth || 0);
+            acc += w;
+        }
+
+        ths.forEach(function (th, i) {
+            if (i < PIN_COLS) {
+                th.classList.add('det-pin-col');
+                th.style.left = offsets[i] + 'px';
+                if (i === PIN_COLS - 1) th.classList.add('det-pin-last');
+            }
+        });
+
+        tbl.querySelectorAll('tbody tr').forEach(function (tr) {
+            var cells = Array.from(tr.children);
+            if (cells.length <= 1) return; // baris kosong colspan
+            for (var i = 0; i < PIN_COLS && i < cells.length; i++) {
+                var td = cells[i];
+                td.classList.add('det-pin-col');
+                td.style.left = offsets[i] + 'px';
+                if (i === PIN_COLS - 1) td.classList.add('det-pin-last');
+            }
+        });
+    }
+
+    // Cegah skrip pin global menimpa tabel detail aktivitas.
+    var origPin = window.ggfPinTableColumns;
+    window.ggfPinTableColumns = function () {
+        if (typeof origPin === 'function') {
+            var detTbl = document.querySelector('table.det-table');
+            if (detTbl) detTbl.setAttribute('data-no-pin', '1');
+        }
+        applyDetPin5Cols();
+    };
+
+    window.addEventListener('load', function () {
+        applyDetPin5Cols();
+        setTimeout(applyDetPin5Cols, 150);
+        setTimeout(applyDetPin5Cols, 500);
+    });
+    window.addEventListener('resize', function () {
+        requestAnimationFrame(applyDetPin5Cols);
+    });
+})();
+</script>
 
 <?php renderGgfFooter(); ?>

@@ -701,7 +701,8 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 background: var(--ggf-surface) !important;
                 box-shadow: var(--ios-shadow-1) !important;
                 -webkit-overflow-scrolling: touch;
-                overscroll-behavior: contain;
+                overscroll-behavior: auto !important;
+                overflow-anchor: none;
             }
 
             .table-wrap table,
@@ -801,6 +802,7 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
             .ggf-content table td[data-ggf-pin] {
                 position: sticky;
                 background-clip: padding-box;
+                white-space: nowrap;
             }
             .table-wrap tbody td[data-ggf-pin],
             .ggf-content table tbody td[data-ggf-pin] {
@@ -1195,7 +1197,7 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 border-radius: var(--ios-radius-m);
                 box-shadow: var(--ios-shadow-1);
                 -webkit-overflow-scrolling: touch;
-                overscroll-behavior: contain;
+                overscroll-behavior: auto !important;
             }
             body table.rn-table th,
             body table.akt-table th,
@@ -1422,7 +1424,7 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
             body .fc-modal-table-wrap {
                 border-width: var(--ios-hairline);
                 border-radius: var(--ios-radius-m);
-                overscroll-behavior: contain;
+                overscroll-behavior: auto !important;
             }
             body .fc-modal-table td {
                 border-bottom-width: var(--ios-hairline);
@@ -2143,6 +2145,17 @@ function renderGgfFooter(): void {
                         }
                     }
                 });
+            });
+        }
+
+        window.ggfPinTableColumns = ggfPinTableColumns;
+
+        if (typeof ResizeObserver !== 'undefined') {
+            const ro = new ResizeObserver(function () {
+                requestAnimationFrame(ggfPinTableColumns);
+            });
+            document.querySelectorAll('.ggf-content table').forEach(function (tbl) {
+                if (tbl.parentElement) ro.observe(tbl.parentElement);
             });
         }
 

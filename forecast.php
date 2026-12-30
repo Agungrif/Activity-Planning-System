@@ -1407,4 +1407,107 @@ function bukaModalDetailForecast(el) {
 function tutupModalDetailForecast() { document.getElementById('fcModalDetail').style.display = 'none'; }
 </script>
 
+<script>
+(function () {
+    function pinForecastTables() {
+        var tables = document.querySelectorAll('.ggf-content table');
+        tables.forEach(function (tbl) {
+            var wrap = tbl.parentElement;
+            var theadRow = tbl.querySelector('thead tr');
+            var ths = theadRow ? Array.from(theadRow.children) : [];
+
+            tbl.querySelectorAll('[data-fc-pin]').forEach(function (el) {
+                el.removeAttribute('data-fc-pin');
+                el.removeAttribute('data-fc-pin-last');
+                el.style.position = '';
+                el.style.left = '';
+                el.style.zIndex = '';
+                el.style.backgroundColor = '';
+                el.style.boxShadow = '';
+            });
+
+            if (!wrap || ths.length <= 1) return;
+            if (tbl.scrollWidth <= wrap.clientWidth + 8) return;
+
+            var pinCount = ths.findIndex(function (th) {
+                return /perkiraan\s+berikut/i.test((th.textContent || '').replace(/\s+/g, ' ').trim());
+            });
+
+            if (pinCount <= 0) {
+                var durasiIdx = ths.findIndex(function (th) {
+                    return /\bdurasi\b/i.test((th.textContent || '').trim());
+                });
+                pinCount = durasiIdx >= 0 ? durasiIdx + 1 : 0;
+            }
+
+            if (pinCount <= 0 || pinCount >= ths.length) return;
+
+            var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+            var thBg = '#145b25';
+            var rowBgOdd = isDark ? '#15231b' : '#ffffff';
+            var rowBgEven = isDark ? '#122019' : '#f8fbf9';
+
+            var tblRect = tbl.getBoundingClientRect();
+            var offsets = ths.slice(0, pinCount).map(function (th) {
+                return th.getBoundingClientRect().left - tblRect.left;
+            });
+
+            var rows = Array.from(tbl.querySelectorAll('tr'));
+            rows.forEach(function (tr, rIdx) {
+                var isHead = !!tr.closest('thead');
+                var cells = Array.from(tr.children);
+                var rowBg = (rIdx % 2 === 1) ? rowBgEven : rowBgOdd;
+
+                for (var i = 0; i < pinCount && i < cells.length; i++) {
+                    var cell = cells[i];
+                    cell.setAttribute('data-fc-pin', String(i));
+                    cell.style.position = 'sticky';
+                    cell.style.left = offsets[i] + 'px';
+                    cell.style.backgroundClip = 'padding-box';
+
+                    if (isHead) {
+                        cell.style.zIndex = '6';
+                        cell.style.backgroundColor = thBg;
+                    } else {
+                        cell.style.zIndex = '3';
+                        cell.style.backgroundColor = rowBg;
+                    }
+
+                    if (i === pinCount - 1) {
+                        cell.setAttribute('data-fc-pin-last', '1');
+                        cell.style.boxShadow = isDark
+                            ? '3px 0 10px -3px rgba(0,0,0,0.5)'
+                            : '3px 0 8px -3px rgba(20,91,37,0.18)';
+                    }
+                }
+            });
+        });
+    }
+
+    if (typeof window.ggfPinTableColumns === 'function') {
+        window.ggfPinTableColumns = function () {
+            pinForecastTables();
+        };
+    }
+
+    window.addEventListener('load', function () {
+        pinForecastTables();
+        setTimeout(pinForecastTables, 200);
+        setTimeout(pinForecastTables, 600);
+    });
+    window.addEventListener('resize', function () {
+        requestAnimationFrame(pinForecastTables);
+    });
+
+    var mainEl = document.getElementById('ggfMainContent');
+    if (mainEl && typeof MutationObserver !== 'undefined') {
+        var mo = new MutationObserver(function () {
+            clearTimeout(window.__fcPinTimer);
+            window.__fcPinTimer = setTimeout(pinForecastTables, 80);
+        });
+        mo.observe(mainEl, { childList: true, subtree: true });
+    }
+})();
+</script>
+
 <?php renderGgfFooter(); ?>
