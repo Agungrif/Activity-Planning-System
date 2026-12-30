@@ -5,6 +5,9 @@ if (session_status() === PHP_SESSION_NONE) {
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/includes/layout.php';
 require_once __DIR__ . '/includes/hari_libur.php';
+if (file_exists(__DIR__ . '/includes/scope_wilayah.php')) {
+    require_once __DIR__ . '/includes/scope_wilayah.php';
+}
 
 // =========================================================================
 // PENYIMPANAN STATE FORECAST: filter terakhir per pengguna + hasil edit simulasi/kalender (tabel forecast_state)
@@ -45,6 +48,7 @@ function fcStateTulis(PDO $pdo, string $kunci, array $data, string $oleh = ''): 
     if (!fcStateSiap($pdo)) { return false; }
     try {
         $json = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($json === false) { return false; }
         $ada = $pdo->prepare("SELECT COUNT(*) FROM forecast_state WHERE kunci = ?");
         $ada->execute([$kunci]);
         if ((int) $ada->fetchColumn() > 0) {
@@ -72,15 +76,26 @@ function fcPengguna(): string {
     return (string) $u;
 }
 
-
 // Simpan hasil edit simulasi/kalender (dipakai bersama)
 if (isset($_GET['ajax_state'])) {
     header('Content-Type: application/json; charset=utf-8');
-    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); echo json_encode(['ok' => false]); exit; }
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        http_response_code(405);
+        echo json_encode(['ok' => false, 'error' => 'Method not allowed']);
+        exit;
+    }
     $mentah = (string) file_get_contents('php://input');
-    if (strlen($mentah) > 600000) { http_response_code(413); echo json_encode(['ok' => false]); exit; }
+    if (strlen($mentah) > 600000) {
+        http_response_code(413);
+        echo json_encode(['ok' => false, 'error' => 'Payload too large']);
+        exit;
+    }
     $in = json_decode($mentah, true);
-    if (!is_array($in)) { http_response_code(400); echo json_encode(['ok' => false]); exit; }
+    if (!is_array($in)) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'error' => 'Invalid JSON']);
+        exit;
+    }
     $bersih = [
         'ov'     => is_array($in['ov'] ?? null) ? $in['ov'] : [],
         'tkl'    => is_array($in['tkl'] ?? null) ? $in['tkl'] : [],
@@ -90,7 +105,9 @@ if (isset($_GET['ajax_state'])) {
         'susun'  => (($in['susun'] ?? '1') === '0') ? '0' : '1',
         'tkmode' => (($in['tkmode'] ?? '') === 'luas') ? 'luas' : 'histori',
     ];
-    echo json_encode(['ok' => fcStateTulis($pdo, 'sim', $bersih, fcPengguna()), 'waktu' => date('H:i:s')]);
+    $ok = fcStateTulis($pdo, 'sim', $bersih, fcPengguna());
+    if (!$ok) { http_response_code(500); }
+    echo json_encode(['ok' => $ok, 'waktu' => date('H:i:s')]);
     exit;
 }
 
@@ -123,10 +140,9 @@ const TOLERANSI_JEDA_HARI   = 3;
 const BATAS_TERLAMBAT_HARI  = 180;
 const JUMLAH_SIKLUS_PEDOMAN = 3;
 
-// PEDOMAN WEEDING (keterangan di halaman, juga dipakai simulasi) -- ganti angka di sini bila pedoman berubah
-const PEDOMAN_KASBUN_PER_WILAYAH = 3;     // 1 wilayah = 3 kasbun, tiap kasbun 1 mandor weeding
-const PEDOMAN_TK_WEEDING_WILAYAH = 58;    // total TK weeding per wilayah
-const PEDOMAN_HA_PER_TK_HARI     = 0.25;  // 1 TK menyelesaikan 0,25 Ha per hari
+const PEDOMAN_KASBUN_PER_WILAYAH = 3;
+const PEDOMAN_TK_WEEDING_WILAYAH = 58;
+const PEDOMAN_HA_PER_TK_HARI     = 0.25;
 const PEDOMAN_HARI_KERJA_BULAN   = 25;
 
 const IPTK_TK_PER_HA_HARI      = 0.12;
@@ -369,7 +385,7 @@ function downloadXlsxForecast(string $filename, array $rows): void {
     $colName = function (int $i): string { $n = ''; while ($i >= 0) { $n = chr($i % 26 + 65) . $n; $i = intdiv($i, 26) - 1; } return $n; };
     $zip->addFromString('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
     $zip->addFromString('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
-    $zip->addFromString('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+    $zip->addFromString('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
     $zip->addFromString('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Pedoman Forecast" sheetId="1" r:id="rId1"/></sheets></workbook>');
     $zip->addFromString('xl/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="12"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF145B25"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border/><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/></cellXfs></styleSheet>');
     $sheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>';
@@ -406,7 +422,7 @@ $kalBulanAwal    = trim($_GET['kal_bulan'] ?? '');
 $kalTglAwal      = trim($_GET['kal_tgl'] ?? '');
 
 $aktLower = strtolower($filterAktivitas);
-$aktivitasPunyaIptk = false; // IPTK dihapus: diganti keterangan pedoman di atas halaman
+$aktivitasPunyaIptk = false;
 $ambilIptk = fn(string $k, float $def): ?float => array_key_exists($k, $_GET) ? (trim((string)$_GET[$k]) === '' ? null : parseAngkaAman($_GET[$k])) : $def;
 $iptkIn = $aktivitasPunyaIptk ? $ambilIptk('iptk', IPTK_TK_PER_HA_HARI) : null;
 $luasIn = $aktivitasPunyaIptk ? $ambilIptk('luas_tanam', LUAS_TANAM_AWAL) : null;
@@ -451,7 +467,8 @@ $colGrp04Act = in_array('grp_lvl_04', $kolomAct, true) ? 'a.grp_lvl_04' : 'NULL'
 
 $userLogin = $_SESSION['user_login'] ?? [];
 $roleUser = strtolower(trim((string) (is_array($userLogin) ? ($userLogin['role'] ?? '') : '')));
-$isKasbunLogin = ($roleUser === 'kasbun');
+$isKawilLogin = function_exists('isKawil') ? (bool) isKawil($userLogin) : in_array($roleUser, ['kawil', 'admin', 'superadmin'], true);
+$isKasbunLogin = ($roleUser === 'kasbun' && !$isKawilLogin);
 $daftarKasbun = !$isKasbunLogin ? ambilDaftarKasbunFC($pdo) : [];
 $namaKasbunDipilih = '';
 $lokasiKasbunFilter = (!$isKasbunLogin && $filterKasbun !== '') ? ambilLokasiFilterKasbunFC($pdo, $filterKasbun, $daftarKasbun, $namaKasbunDipilih) : [];
@@ -585,7 +602,7 @@ details.fc-lipat > summary .fc-sum-sub { font-size: 12.5px; font-weight: 600; co
 .fc-hint { font-size: 11px; color: var(--ggf-muted); margin-top: 4px; }
 .fc-field input, .fc-field select { width: 100%; min-width: 0; padding: 9px 11px; border: 1px solid var(--ggf-line); border-radius: 8px; background: #fff; font-size: 13px; color: var(--ggf-text); box-sizing: border-box; }
 .fc-field input:focus, .fc-field select:focus { outline: none; border-color: var(--ggf-green); }
-.ac-list { position: absolute; top: 100%; left: 0; right: 0; z-index: 99; background: #fff; border: 1px solid var(--ggf-line); border-top: none; border-radius: 0 0 8px 8px; max-height: 210px; overflow-y: auto; box-shadow: 0 8px 18px rgba(0, 0, 0, 0.08); display: none; }
+.ac-list { position: absolute; top: 100%; left: 0; right: 0; z-99; background: #fff; border: 1px solid var(--ggf-line); border-top: none; border-radius: 0 0 8px 8px; max-height: 210px; overflow-y: auto; box-shadow: 0 8px 18px rgba(0, 0, 0, 0.08); display: none; }
 .ac-list.show { display: block; }
 .ac-item { padding: 8px 11px; font-size: 13px; cursor: pointer; border-bottom: 1px solid #f0f4f1; }
 .ac-item:hover, .ac-item.active { background: var(--ggf-green-soft); color: var(--ggf-green-dark); font-weight: 700; }
@@ -873,7 +890,6 @@ $pedHaBulan = $pedHaHari * PEDOMAN_HARI_KERJA_BULAN;
         const AWAL = <?= json_encode($dataSimulasiAwal, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
         const KASBUN_LOKASI = <?= json_encode($kasbunLokasiMap, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
         const TOL = <?= (int) TOLERANSI_STANDAR_PERSEN ?>;
-        const KASBUN_NAMA = <?= json_encode(array_column($daftarKasbun, 'nama_tampil', 'key'), JSON_UNESCAPED_UNICODE) ?>;
         const PED = {mandor: <?= json_encode(PEDOMAN_KASBUN_PER_WILAYAH > 0 ? (int) floor(PEDOMAN_TK_WEEDING_WILAYAH / PEDOMAN_KASBUN_PER_WILAYAH + 1e-9) : 0) ?>, tk: <?= json_encode((float) PEDOMAN_TK_WEEDING_WILAYAH) ?>, ha: <?= json_encode((float) PEDOMAN_HA_PER_TK_HARI) ?>};
         const IPTK_AKTIF = <?= $iptkAktif ? 'true' : 'false' ?>;
         const START = <?= json_encode($tglAcuanInput) ?>;
@@ -891,7 +907,6 @@ $pedHaBulan = $pedHaHari * PEDOMAN_HARI_KERJA_BULAN;
         let realisasiKal = {}, liburKal = {}, hariIniKal = HARI_NYATA, telatKal = [];
         let ymKal = (/^\d{4}-\d{2}$/.test(KAL_BULAN_AWAL)) ? KAL_BULAN_AWAL : HARI_NYATA.slice(0, 7);
         let dipilihKal = (/^\d{4}-\d{2}-\d{2}$/.test(KAL_TGL_AWAL)) ? KAL_TGL_AWAL : HARI_NYATA;
-        // Hasil edit disimpan di database (dibagi semua pengguna) supaya tidak hilang saat halaman dimuat ulang
         let tkLokKal = Object.assign({}, SAVED.tkl || {});
         let EDITS = Object.assign({}, SAVED.ov || {});
         const manualMap = Object.assign({}, SAVED.manual || {});
@@ -909,7 +924,6 @@ $pedHaBulan = $pedHaHari * PEDOMAN_HARI_KERJA_BULAN;
                 fetch('forecast.php?ajax_state=1', { method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ov: EDITS, tkl: tkLokKal, manual: manualMap, telat: elTelat.value, libur: elLibur.value, susun: elSusun ? elSusun.value : '1', tkmode: elTkMode ? elTkMode.value : 'histori'}) }).catch(() => {});
             }, 600);
         }
-        const simpanTkKal = simpan;
 
         const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
         const num = (v, d) => (Number(v) || 0).toLocaleString('id-ID', {minimumFractionDigits: 0, maximumFractionDigits: d == null ? 2 : d});
@@ -926,7 +940,6 @@ $pedHaBulan = $pedHaHari * PEDOMAN_HARI_KERJA_BULAN;
         const rowUid = r => (r.manual ? 'm_' + r.mid : [r.bucket, r.wilayah, r.lokasi, r.aktivitas, r.mulai0 || r.mulai].join('|'));
 
         function sinkronHiddenKal() {
-            // bulan/tanggal kalender sengaja tidak dibawa saat filter dikirim: kalender selalu mulai dari hari ini
             const hb = $('hiddenKalBulan'), ht = $('hiddenKalTgl');
             if (hb) hb.value = '';
             if (ht) ht.value = '';
@@ -938,9 +951,6 @@ $pedHaBulan = $pedHaHari * PEDOMAN_HARI_KERJA_BULAN;
             return {weeding: Math.max(0, Math.round((total - koret) * 100) / 100), koret, total};
         }
 
-        // TK berangkat/hari diubah: total TK tetap, lama kerja = total / TK per hari.
-        // Lebih sedikit hari -> mulai ikut maju (hari kerja, tidak sebelum tanggal acuan); lebih banyak hari -> selesai mundur.
-        // Mode "dari luas": kebutuhan TK weeding = luas (Ha) / pedoman Ha per TK per hari
         function kebutuhanDariLuas(r, uid) {
             if (!elTkMode || elTkMode.value !== 'luas' || !/weeding/i.test(r.aktivitas || '')) return;
             const luas = Number(r.luas) || 0; if (!(luas > 0) || !(PED.ha > 0)) return;
@@ -1079,8 +1089,6 @@ $pedHaBulan = $pedHaHari * PEDOMAN_HARI_KERJA_BULAN;
             return daftar.includes(normLok(lokasi));
         }
 
-        // Jadwal per kasbun: 1 kasbun = 1 mandor weeding = PED.mandor TK per hari. Lokasi diantri berurutan menurut tanggal rencananya;
-        // sisa TK hari itu dipakai lokasi berikutnya, dan lokasi yang kebagian belakangan mundur (+N hari). Lokasi tanpa kasbun tidak diatur.
         function kasbunLok(lok) {
             const n = String(lok || '').replace(/\s+/g, ' ').trim().toUpperCase();
             for (const k in KASBUN_LOKASI) { if ((KASBUN_LOKASI[k] || []).some(x => String(x || '').replace(/\s+/g, ' ').trim().toUpperCase() === n)) return k; }
@@ -1113,7 +1121,6 @@ $pedHaBulan = $pedHaHari * PEDOMAN_HARI_KERJA_BULAN;
             });
         }
 
-        // TK weeding yang direncanakan pada satu hari dibandingkan dengan pedoman (58 TK per wilayah, 19 per kasbun)
         function statusHari(items) {
             const w = items.filter(e => e.j === 'rencana' && /weeding/i.test(e.a || ''));
             if (!w.length || !(PED.tk > 0)) return null;
@@ -1145,7 +1152,6 @@ $pedHaBulan = $pedHaHari * PEDOMAN_HARI_KERJA_BULAN;
                 const listHari = r.jdw ? r.jdw.map(x => x.d) : hariKerjaList(r.mulai, dur);
                 const uid = rowUid(r);
                 const totalTk = Math.round(r.tk || 0), vTk = Number(tkLokKal[uid]);
-                // TK per hari dari kalender: isi penuh per hari, hari terakhir memakai sisa (mis. 47 TK, 20/hari = 20 + 20 + 7)
                 const tkHariKe = k => vTk > 0 ? Math.max(0, Math.min(vTk, totalTk - vTk * (k - 1))) : (Math.floor(totalTk / dur) + (k <= totalTk - Math.floor(totalTk / dur) * dur ? 1 : 0));
                 const tkHarian = vTk > 0 ? vTk : Math.ceil(totalTk / dur);
                 let adaDiBulan = false;
@@ -1362,7 +1368,6 @@ $pedHaBulan = $pedHaHari * PEDOMAN_HARI_KERJA_BULAN;
 <?php else: ?>
     <section class="ggf-card" style="text-align:center;color:var(--ggf-muted);padding:28px;">Pilih filter di atas lalu klik <strong>Tampilkan Pedoman</strong> untuk melihat jadwal berikutnya berdasarkan histori.</section>
 <?php endif; ?>
-
 
 <div id="fcModalDetail" class="fc-modal-backdrop" onclick="if(event.target===this) tutupModalDetailForecast()">
     <div class="fc-modal-card">

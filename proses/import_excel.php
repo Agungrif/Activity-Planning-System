@@ -2,6 +2,11 @@
 require dirname(__DIR__) . '/config/database.php';
 require dirname(__DIR__) . '/vendor/autoload.php';
 
+$scopePath = dirname(__DIR__) . '/includes/scope_wilayah.php';
+if (is_file($scopePath)) {
+    require_once $scopePath;
+}
+
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 
@@ -144,6 +149,13 @@ if (!in_array($ekstensi, ['xlsx', 'xls', 'csv'], true)) {
     kembali('gagal', 'Format file harus XLSX, XLS, atau CSV.');
 }
 
+$wilayahId = function_exists('resolveWilayahAktifId') ? resolveWilayahAktifId($pdo) : 2;
+if ($wilayahId < 1 || $wilayahId > 7) {
+    $wilayahId = 2;
+}
+$infoWilayah = function_exists('ambilInfoWilayah') ? ambilInfoWilayah($pdo, $wilayahId) : null;
+$kodeWilayahTarget = $infoWilayah['kode'] ?? ('AW' . str_pad((string) $wilayahId, 2, '0', STR_PAD_LEFT));
+
 $fileHash = hash_file('sha256', $file['tmp_name']);
 if ($fileHash === false) {
     kembali('gagal', 'Gagal menghitung hash file.');
@@ -153,17 +165,18 @@ $cekBatchSama = $pdo->prepare("
     SELECT id, tanggal_impor
     FROM import_batches
     WHERE file_hash = ?
+      AND wilayah_id = ?
       AND status IN ('berhasil', 'diproses')
     ORDER BY id DESC
     LIMIT 1
 ");
-$cekBatchSama->execute([$fileHash]);
+$cekBatchSama->execute([$fileHash, $wilayahId]);
 $batchSama = $cekBatchSama->fetch();
 
 if ($batchSama) {
     kembali(
         'gagal',
-        "File yang sama persis sudah pernah diimpor (Batch #{$batchSama['id']} pada {$batchSama['tanggal_impor']}). Impor dibatalkan agar tidak duplikat."
+        "File yang sama persis sudah pernah diimpor untuk {$kodeWilayahTarget} (Batch #{$batchSama['id']} pada {$batchSama['tanggal_impor']}). Impor dibatalkan agar tidak duplikat."
     );
 }
 
@@ -174,10 +187,15 @@ try {
 
     $stmt = $pdo->prepare("
         INSERT INTO import_batches
-            (nama_file, file_hash, jumlah_baris, status, catatan)
-        VALUES (?, ?, 0, 'diproses', 'Impor sedang diproses.')
+            (wilayah_id, nama_file, file_hash, jumlah_baris, status, catatan)
+        VALUES (?, ?, ?, 0, 'diproses', ?)
     ");
-    $stmt->execute([$namaAsli, $fileHash]);
+    $stmt->execute([
+        $wilayahId,
+        $namaAsli,
+        $fileHash,
+        "Impor {$kodeWilayahTarget} sedang diproses."
+    ]);
     $batchId = (int) $pdo->lastInsertId();
 
     $reader = IOFactory::createReaderForFile($file['tmp_name']);
@@ -361,7 +379,7 @@ try {
     $tanggalAwal = $tanggalValid ? min($tanggalValid) : null;
     $tanggalAkhir = $tanggalValid ? max($tanggalValid) : null;
 
-    // Ambil rekap hash dari batch/file sebelumnya (cross-file) secara berchunk
+    // Ambil rekap hash dari batch/file sebelumnya (cross-file, per wilayah) secara berchunk
     $dbHashStats = [];
     $uniqueHashes = array_keys($fileHashTotals);
     foreach (array_chunk($uniqueHashes, 500) as $hashChunk) {
@@ -373,10 +391,11 @@ try {
                 COALESCE(MAX(hash_occurrence), 0) AS max_occ
             FROM sap_records
             WHERE import_batch_id <> ?
+              AND wilayah_id = ?
               AND source_hash IN ({$placeholders})
             GROUP BY source_hash
         ");
-        $params = array_merge([$batchId], $hashChunk);
+        $params = array_merge([$batchId, $wilayahId], $hashChunk);
         $stmtStats->execute($params);
 
         while ($rowStat = $stmtStats->fetch(PDO::FETCH_ASSOC)) {
@@ -398,11 +417,12 @@ try {
 
     $simpanAktivitas = $pdo->prepare("
         INSERT INTO activities
-            (activity_key, wilayah, lokasi, status_tanaman,
+            (activity_key, wilayah_id, wilayah, lokasi, status_tanaman,
              deskripsi, kode_aktivitas, tanggal_realisasi)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
             id = LAST_INSERT_ID(id),
+            wilayah_id = COALESCE(wilayah_id, VALUES(wilayah_id)),
             status_tanaman = VALUES(status_tanaman),
             deskripsi = VALUES(deskripsi),
             tanggal_realisasi = CASE
@@ -417,7 +437,7 @@ try {
 
     $simpanSAP = $pdo->prepare("
         INSERT INTO sap_records (
-            activity_id, import_batch_id, nomor_baris,
+            activity_id, import_batch_id, wilayah_id, nomor_baris,
             kode_bahan, tanggal_realisasi, luas_aktif, luas_hasil,
             grp_lvl_03, grp_lvl_04, deskripsi_bahan, hasil_efektif,
             index_biaya_hasil, index_resource_qty, luas,
@@ -427,7 +447,7 @@ try {
             source_hash, hash_occurrence
         ) VALUES (
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
     ");
 
@@ -443,8 +463,6 @@ try {
         $stat = $dbHashStats[$hash] ?? ['total_db' => 0, 'max_occ' => 0];
         $existingDbCount = $stat['total_db'];
 
-        // Lewati baris yang sudah terwakili di file sebelumnya (duplikat antar-file),
-        // tetapi tetap pertahankan baris kembar yang memang baru di dalam file ini.
         if ($seenInFile[$hash] <= $existingDbCount) {
             $jumlahDuplikat++;
             continue;
@@ -458,6 +476,7 @@ try {
 
         $activityKey = hash(
             'sha256',
+            $wilayahId . '|' .
             $record['wilayah'] . '|' .
             $record['lokasi'] . '|' .
             $record['kode_aktivitas']
@@ -465,6 +484,7 @@ try {
 
         $simpanAktivitas->execute([
             $activityKey,
+            $wilayahId,
             $record['wilayah'],
             $record['lokasi'],
             $record['status_tanaman'] ?: null,
@@ -478,6 +498,7 @@ try {
         $simpanSAP->execute([
             $activityId,
             $batchId,
+            $wilayahId,
             $record['_nomor_baris'],
             $record['kode_bahan'] ?: null,
             $record['tanggal_realisasi'],
@@ -505,9 +526,15 @@ try {
         $jumlahBaru++;
     }
 
+    if ($jumlahBaru > 0) {
+        $pdo->prepare("UPDATE wilayah SET status_import = 'aktif' WHERE id = ?")
+            ->execute([$wilayahId]);
+    }
+
     $pdo->commit();
 
-    $catatan = "Baris sumber: {$jumlahSumber}; " .
+    $catatan = "Wilayah: {$kodeWilayahTarget}; " .
+        "Baris sumber: {$jumlahSumber}; " .
         "tersimpan baru: {$jumlahBaru}; " .
         "duplikat dilewati: {$jumlahDuplikat}.";
 

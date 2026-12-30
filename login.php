@@ -25,6 +25,7 @@ $pdo->exec("
         nama_lengkap VARCHAR(100) NOT NULL,
         jabatan VARCHAR(100) DEFAULT 'Staff Estate PG 1',
         role VARCHAR(50) DEFAULT '',
+        wilayah_id TINYINT UNSIGNED NULL DEFAULT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 ");
@@ -32,13 +33,14 @@ $pdo->exec("
 // Jika tabel users masih 0 baris, buat 1 akun admin awal di database (tidak ditampilkan di layar)
 $jumlahUser = (int) $pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
 if ($jumlahUser === 0) {
-    $stmtInit = $pdo->prepare("INSERT INTO users (username, password, nama_lengkap, jabatan, role) VALUES (?, ?, ?, ?, ?)");
+    $stmtInit = $pdo->prepare("INSERT INTO users (username, password, nama_lengkap, jabatan, role, wilayah_id) VALUES (?, ?, ?, ?, ?, ?)");
     $stmtInit->execute([
         'agung',
         password_hash('ggf2026', PASSWORD_DEFAULT),
         'Agung Arif',
         'Estate PG 1 — Wilayah 2',
-        'kawil'
+        'kawil',
+        2
     ]);
 }
 
@@ -73,12 +75,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmtLok->execute(['uid' => (int) $user['id']]);
             $daftarLokasiUser = $stmtLok->fetchAll(PDO::FETCH_COLUMN);
 
+            $wilayahId = (isset($user['wilayah_id']) && is_numeric($user['wilayah_id']))
+                ? (int) $user['wilayah_id']
+                : 2;
+            if ($wilayahId < 1 || $wilayahId > 7) {
+                $wilayahId = 2;
+            }
+
+            unset($_SESSION['aktif_wilayah_id']);
             $_SESSION['user_login'] = [
                 'id'               => (int) $user['id'],
                 'username'         => $user['username'],
                 'nama'             => $user['nama_lengkap'],
                 'jabatan'          => $user['jabatan'] ?: 'Estate PG 1 — Wilayah 2',
                 'role'             => $user['role'] ?? '',
+                'wilayah_id'       => $wilayahId,
                 'lokasi_diizinkan' => $daftarLokasiUser,
             ];
             header('Location: index.php');

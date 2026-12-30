@@ -1,7 +1,7 @@
 <?php
 /**
  * Mesin data Kalender Rencana Aktivitas (dipakai index.php lewat ?ajax_kalender=1
- * atau di-require oleh simulasi_api.php).
+ * atau di-require oleh pemanggil internal).
  *
  * Aturan sama dengan forecast.php:
  *  - Hari kerja yang berjarak <= KAL_TOLERANSI_JEDA_HARI dianggap satu rangkaian pekerjaan.
@@ -239,6 +239,7 @@ function ambilKalenderRencana(PDO $pdo, string $colTgl, string $bulan, string $w
     $mandor    = !empty($opsi['antri']) ? max(1, min(3, (int) ($opsi['mandor'] ?? KAL_MANDOR_DEFAULT))) : 99;
     $tkGlobal  = max(0.0, (float) ($opsi['tk_global'] ?? 0));          // TK berangkat per hari untuk semua lokasi (0 = pakai histori)
     $tkLokasi  = is_array($opsi['tk_lokasi'] ?? null) ? $opsi['tk_lokasi'] : [];   // "wilayah|lokasi|aktivitas" => TK per hari
+    $wilayahId = (isset($opsi['wilayah_id']) && is_numeric($opsi['wilayah_id'])) ? (int) $opsi['wilayah_id'] : 0;
 
     $awalBulan = DateTimeImmutable::createFromFormat('!Y-m', $bulan);
     if ($awalBulan === false) {
@@ -264,6 +265,9 @@ function ambilKalenderRencana(PDO $pdo, string $colTgl, string $bulan, string $w
     $lokasiKasbunFilter = (!empty($opsi['lokasi_kasbun']) && is_array($opsi['lokasi_kasbun']))
         ? array_flip(array_filter(array_map(fn($x) => strtoupper(trim((string) $x)), $opsi['lokasi_kasbun'])))
         : null;
+
+    $kolomAct = kalKolomTabel($pdo, 'activities');
+    $adaKolWilayahAct = in_array('wilayah_id', $kolomAct, true);
 
     $kolomSap = kalKolomTabel($pdo, 'sap_records');
     $colKode = in_array('kode_bahan', $kolomSap, true) ? 'sr.kode_bahan' : 'NULL';
@@ -293,7 +297,13 @@ function ambilKalenderRencana(PDO $pdo, string $colTgl, string $bulan, string $w
         "TRIM(CAST({$colTgl} AS CHAR)) NOT LIKE '0000-00-00%'",
     ];
     $params = [];
-    if ($wilayah !== '' && stripos($wilayah, 'semua') === false) {
+
+    if ($adaKolWilayahAct && $wilayahId >= 1 && $wilayahId <= 7) {
+        $where[] = 'a.wilayah_id = :wilayah_id';
+        $params['wilayah_id'] = $wilayahId;
+    }
+
+    if ($wilayah !== '' && stripos($wilayah, 'semua') === false && strtoupper(trim($wilayah)) !== 'AP1') {
         $where[] = 'TRIM(a.wilayah) = :wilayah';
         $params['wilayah'] = trim($wilayah);
     }
@@ -692,13 +702,22 @@ if (basename($_SERVER['SCRIPT_FILENAME'] ?? '') === basename(__FILE__)) {
         }
     }
 
+    $scopeFile = __DIR__ . '/includes/scope_wilayah.php';
+    if (is_file($scopeFile)) {
+        require_once $scopeFile;
+    }
+
     $bulan     = (string) ($_GET['bulan'] ?? $_GET['month'] ?? date('Y-m'));
     $wilayah   = (string) ($_GET['wilayah'] ?? '');
     $aktivitas = (string) ($_GET['aktivitas'] ?? '');
     $siklus    = (int) ($_GET['siklus'] ?? 30);
     $colTgl    = (string) ($_GET['col_tgl'] ?? 'a.tanggal');
+    $opsiHttp  = [];
+    if (function_exists('resolveWilayahAktifId')) {
+        $opsiHttp['wilayah_id'] = resolveWilayahAktifId($pdo);
+    }
 
-    $data = ambilKalenderRencana($pdo, $colTgl, $bulan, $wilayah, $aktivitas, $siklus);
+    $data = ambilKalenderRencana($pdo, $colTgl, $bulan, $wilayah, $aktivitas, $siklus, null, [], $opsiHttp);
     $data['ok'] = true;
     echo json_encode($data);
     exit;

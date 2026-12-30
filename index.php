@@ -2,6 +2,11 @@
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/includes/layout.php';
 
+$scopePath = __DIR__ . '/includes/scope_wilayah.php';
+if (is_file($scopePath)) {
+    require_once $scopePath;
+}
+
 function h($value): string {
     return htmlspecialchars((string) ($value ?? ''), ENT_QUOTES, 'UTF-8');
 }
@@ -67,6 +72,25 @@ function formatBulanID(string $ym): string {
     return ($map[$parts[1]] ?? $parts[1]) . ' ' . $parts[0];
 }
 
+function adaKolomWilayahActivities(PDO $pdo): bool {
+    static $ada = null;
+    if ($ada !== null) return $ada;
+    try {
+        $kol = $pdo->query("SHOW COLUMNS FROM activities")->fetchAll(PDO::FETCH_COLUMN);
+        $ada = in_array('wilayah_id', $kol, true);
+    } catch (Throwable $e) {
+        $ada = false;
+    }
+    return $ada;
+}
+
+function scopeWilayahDashboard(PDO $pdo, string $alias = 'a', string $prefix = 'scope_w'): array {
+    if (function_exists('buildScopeWilayahWhere') && adaKolomWilayahActivities($pdo)) {
+        return buildScopeWilayahWhere($pdo, $alias, $prefix);
+    }
+    return ['sql' => '1 = 1', 'params' => [], 'wilayah_id' => 2];
+}
+
 $colTgl = deteksiKolomTanggal($pdo);
 
 // Endpoint AJAX JSON untuk kalender realisasi + rencana (hanya membaca data)
@@ -77,6 +101,9 @@ if (isset($_GET['ajax_kalender'])) {
 
     $bulanKal   = trim($_GET['bulan'] ?? '');
     $wilayahKal = trim($_GET['wilayah'] ?? '');
+    if (strtoupper($wilayahKal) === 'AP1') {
+        $wilayahKal = '';
+    }
     $aktKal     = trim($_GET['aktivitas'] ?? '');
     $kasbunKal  = (int) ($_GET['kasbun'] ?? 0);
     $siklusKal  = (int) ($_GET['siklus'] ?? 30);
@@ -87,10 +114,12 @@ if (isset($_GET['ajax_kalender'])) {
         $bulanKal = date('Y-m');
     }
 
+    $scopeKal = scopeWilayahDashboard($pdo, 'a', 'kal_w');
     $opsiKal = [
-        'mandor'    => (int) ($_GET['mandor'] ?? 1),
-        'tk_global' => (float) str_replace(',', '.', (string) ($_GET['tk_global'] ?? '0')),
-        'tk_lokasi' => [],
+        'mandor'     => (int) ($_GET['mandor'] ?? 1),
+        'tk_global'  => (float) str_replace(',', '.', (string) ($_GET['tk_global'] ?? '0')),
+        'tk_lokasi'  => [],
+        'wilayah_id' => $scopeKal['wilayah_id'],
     ];
     $tkLokJson = json_decode((string) ($_GET['tk_lokasi'] ?? ''), true);
     if (is_array($tkLokJson)) {
@@ -146,6 +175,9 @@ if (isset($_GET['ajax_rata_tk'])) {
     require_once __DIR__ . '/includes/hari_libur.php';
 
     $wilayahRt = trim($_GET['wilayah'] ?? '');
+    if (strtoupper($wilayahRt) === 'AP1') {
+        $wilayahRt = '';
+    }
     $aktRt     = trim($_GET['aktivitas'] ?? '');
     $kasbunRt  = (int) ($_GET['kasbun'] ?? 0);
     $bulanRt   = trim($_GET['bulan'] ?? '');
@@ -170,8 +202,12 @@ if (isset($_GET['ajax_rata_tk'])) {
         $cQty  = $pilihKolom(['resource_qty', 'resource_bahan_alat', 'qty_resource']);
         $cUom  = $pilihKolom(['resource_uom', 'resource_bahan_alat_uom', 'uom']);
 
-        $whereRt  = ["DATE($colTgl) BETWEEN :awal AND :akhir"];
-        $paramRt  = ['awal' => $awalRt->format('Y-m-d'), 'akhir' => $akhirRt->format('Y-m-d')];
+        $scopeRt = scopeWilayahDashboard($pdo, 'a', 'rt_w');
+        $whereRt = ["DATE($colTgl) BETWEEN :awal AND :akhir", $scopeRt['sql']];
+        $paramRt = array_merge([
+            'awal'  => $awalRt->format('Y-m-d'),
+            'akhir' => $akhirRt->format('Y-m-d'),
+        ], $scopeRt['params']);
         if ($wilayahRt !== '') { $whereRt[] = 'TRIM(a.wilayah) = :wilayah'; $paramRt['wilayah'] = $wilayahRt; }
         if ($aktRt !== '')     { $whereRt[] = 'TRIM(a.deskripsi) = :aktivitas'; $paramRt['aktivitas'] = $aktRt; }
 
@@ -249,14 +285,19 @@ if (isset($_GET['ajax_chart'])) {
 
     $bulan     = trim($_GET['bulan'] ?? '');
     $wilayah   = trim($_GET['wilayah'] ?? '');
+    if (strtoupper($wilayah) === 'AP1') {
+        $wilayah = '';
+    }
     $aktivitas = trim($_GET['aktivitas'] ?? '');
 
+    $scopeCh = scopeWilayahDashboard($pdo, 'a', 'ch_w');
     $where  = [
+        $scopeCh['sql'],
         "$colTgl IS NOT NULL",
         "TRIM(CAST($colTgl AS CHAR)) <> ''",
         "TRIM(CAST($colTgl AS CHAR)) NOT LIKE '0000-00-00%'"
     ];
-    $params = [];
+    $params = $scopeCh['params'];
 
     if ($bulan !== '') {
         $where[] = "DATE_FORMAT($colTgl, '%Y-%m') = :bulan";
@@ -407,31 +448,47 @@ if (isset($_GET['ajax_chart'])) {
     exit;
 }
 
-$jumlahAktivitas = (int) $pdo->query("SELECT COUNT(*) FROM activities")->fetchColumn();
-$jumlahLokasi    = (int) $pdo->query("SELECT COUNT(DISTINCT lokasi) FROM activities WHERE lokasi IS NOT NULL AND lokasi <> ''")->fetchColumn();
+$scopeMain = scopeWilayahDashboard($pdo, 'a', 'main_w');
 
-$daftarBulan = $pdo->query("
+$stAct = $pdo->prepare("SELECT COUNT(*) FROM activities a WHERE " . $scopeMain['sql']);
+$stAct->execute($scopeMain['params']);
+$jumlahAktivitas = (int) $stAct->fetchColumn();
+
+$stLok = $pdo->prepare("SELECT COUNT(DISTINCT a.lokasi) FROM activities a WHERE " . $scopeMain['sql'] . " AND a.lokasi IS NOT NULL AND a.lokasi <> ''");
+$stLok->execute($scopeMain['params']);
+$jumlahLokasi = (int) $stLok->fetchColumn();
+
+$stBln = $pdo->prepare("
     SELECT DISTINCT DATE_FORMAT($colTgl, '%Y-%m') AS ym
     FROM activities a
     LEFT JOIN sap_records sr ON sr.activity_id = a.id
-    WHERE $colTgl IS NOT NULL AND TRIM(CAST($colTgl AS CHAR)) <> '' AND TRIM(CAST($colTgl AS CHAR)) NOT LIKE '0000-00-00%'
+    WHERE " . $scopeMain['sql'] . "
+      AND $colTgl IS NOT NULL AND TRIM(CAST($colTgl AS CHAR)) <> '' AND TRIM(CAST($colTgl AS CHAR)) NOT LIKE '0000-00-00%'
     ORDER BY ym DESC
-")->fetchAll(PDO::FETCH_COLUMN);
+");
+$stBln->execute($scopeMain['params']);
+$daftarBulan = $stBln->fetchAll(PDO::FETCH_COLUMN);
 
-$daftarWilayah = $pdo->query("
-    SELECT DISTINCT wilayah
-    FROM activities
-    WHERE wilayah IS NOT NULL AND wilayah <> ''
-    ORDER BY wilayah ASC
-")->fetchAll(PDO::FETCH_COLUMN);
+$stWil = $pdo->prepare("
+    SELECT DISTINCT a.wilayah
+    FROM activities a
+    WHERE " . $scopeMain['sql'] . "
+      AND a.wilayah IS NOT NULL AND a.wilayah <> ''
+    ORDER BY a.wilayah ASC
+");
+$stWil->execute($scopeMain['params']);
+$daftarWilayah = $stWil->fetchAll(PDO::FETCH_COLUMN);
 
-$daftarAktivitas = $pdo->query("
-    SELECT deskripsi, COUNT(*) AS jml
-    FROM activities
-    WHERE deskripsi IS NOT NULL AND deskripsi <> ''
-    GROUP BY deskripsi
-    ORDER BY jml DESC, deskripsi ASC
-")->fetchAll(PDO::FETCH_ASSOC);
+$stAkt = $pdo->prepare("
+    SELECT a.deskripsi, COUNT(*) AS jml
+    FROM activities a
+    WHERE " . $scopeMain['sql'] . "
+      AND a.deskripsi IS NOT NULL AND a.deskripsi <> ''
+    GROUP BY a.deskripsi
+    ORDER BY jml DESC, a.deskripsi ASC
+");
+$stAkt->execute($scopeMain['params']);
+$daftarAktivitas = $stAkt->fetchAll(PDO::FETCH_ASSOC);
 
 renderGgfHeader(
     'Dashboard Activity Planning System',
@@ -1125,7 +1182,7 @@ async function loadCharts() {
     });
 
     try {
-        const res = await fetch('index.php?' + qs.toString());
+        const res = await fetch('index.php?' + qs.toString(), { credentials: 'same-origin' });
         const d = await res.json();
 
         document.getElementById('badgeTotalLuas').textContent = formatAngka(d.total_ha || 0, 2) + ' Ha';

@@ -6,6 +6,11 @@ if (session_status() === PHP_SESSION_NONE) {
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/includes/layout.php';
 
+$scopePath = __DIR__ . '/includes/scope_wilayah.php';
+if (is_file($scopePath)) {
+    require_once $scopePath;
+}
+
 if (!function_exists('h')) {
     function h($value): string {
         return htmlspecialchars((string) ($value ?? ''), ENT_QUOTES, 'UTF-8');
@@ -48,12 +53,30 @@ function muTableExists(PDO $pdo, string $table): bool {
     return (int) $stmt->fetchColumn() > 0;
 }
 
+function muHasColumn(PDO $pdo, string $table, string $column): bool {
+    static $cache = [];
+    $key = $table . '.' . $column;
+    if (array_key_exists($key, $cache)) {
+        return $cache[$key];
+    }
+    try {
+        $cols = $pdo->query("SHOW COLUMNS FROM `{$table}`")->fetchAll(PDO::FETCH_COLUMN);
+        $cache[$key] = in_array($column, $cols, true);
+    } catch (Throwable $e) {
+        $cache[$key] = false;
+    }
+    return $cache[$key];
+}
+
 function normLokasiKode(string $lok): string {
     return strtoupper(preg_replace('/\s+/', ' ', trim($lok)) ?? '');
 }
 
 $cari           = trim($_GET['cari'] ?? '');
 $wilayahDipilih = trim($_GET['wilayah'] ?? '');
+if (strtoupper($wilayahDipilih) === 'AP1') {
+    $wilayahDipilih = '';
+}
 $tanggalMulai   = trim($_GET['mulai'] ?? '');
 $tanggalAkhir   = trim($_GET['akhir'] ?? '');
 
@@ -89,6 +112,13 @@ $isKawil  = !$isKasbun && (
     strpos($jabatanRaw, 'kawil') !== false ||
     strpos($jabatanRaw, 'admin') !== false
 );
+
+$adaKolWilayahAct = muHasColumn($pdo, 'activities', 'wilayah_id');
+$adaKolWilayahSap = muHasColumn($pdo, 'sap_records', 'wilayah_id');
+$scopeAct = (function_exists('buildScopeWilayahWhere') && $adaKolWilayahAct)
+    ? buildScopeWilayahWhere($pdo, 'a', 'akt_w')
+    : ['sql' => '1 = 1', 'params' => [], 'wilayah_id' => 2];
+$wilayahAktifId = (int) ($scopeAct['wilayah_id'] ?? 2);
 
 // Ambil daftar lokasi khusus kasbun jika user adalah kasbun
 $lokasiKasbun = [];
@@ -129,12 +159,15 @@ if ($isKasbun) {
 
 $daftarWilayah = [];
 try {
-    $daftarWilayah = $pdo->query(
-        "SELECT DISTINCT wilayah
-         FROM activities
-         WHERE wilayah IS NOT NULL AND wilayah <> ''
-         ORDER BY wilayah"
-    )->fetchAll(PDO::FETCH_COLUMN);
+    $stmtWil = $pdo->prepare(
+        "SELECT DISTINCT a.wilayah
+         FROM activities a
+         WHERE " . $scopeAct['sql'] . "
+           AND a.wilayah IS NOT NULL AND a.wilayah <> ''
+         ORDER BY a.wilayah"
+    );
+    $stmtWil->execute($scopeAct['params']);
+    $daftarWilayah = $stmtWil->fetchAll(PDO::FETCH_COLUMN);
 } catch (Throwable $e) {
     error_log('aktivitas.php wilayah error: ' . $e->getMessage());
 }
@@ -291,8 +324,8 @@ try {
     $lokasiKasbunFilter = [];
 }
 
-$wherePos  = [];
-$paramsPos = [];
+$wherePos  = [$scopeAct['sql']];
+$paramsPos = $scopeAct['params'];
 
 if ($cari !== '') {
     $wherePos[] = "(
@@ -316,6 +349,11 @@ if ($pakaiFilterTanggal) {
     $sapParams = [];
     $actParams = [];
 
+    if ($adaKolWilayahSap && $wilayahAktifId >= 1 && $wilayahAktifId <= 7) {
+        $condSap[]   = "sr_f.wilayah_id = ?";
+        $sapParams[] = $wilayahAktifId;
+    }
+
     if ($tanggalMulai !== '') {
         $condSap[]   = "sr_f.tanggal_realisasi >= ?";
         $sapParams[] = $tanggalMulai;
@@ -329,14 +367,21 @@ if ($pakaiFilterTanggal) {
         $actParams[] = $tanggalAkhir;
     }
 
+    $sapAnyCond = "sr_any.activity_id = a.id";
+    $sapAnyParams = [];
+    if ($adaKolWilayahSap && $wilayahAktifId >= 1 && $wilayahAktifId <= 7) {
+        $sapAnyCond .= " AND sr_any.wilayah_id = ?";
+        $sapAnyParams[] = $wilayahAktifId;
+    }
+
     $wherePos[] = "(
         EXISTS (SELECT 1 FROM sap_records sr_f WHERE " . implode(' AND ', $condSap) . ")
         OR (
-            NOT EXISTS (SELECT 1 FROM sap_records sr_any WHERE sr_any.activity_id = a.id)
+            NOT EXISTS (SELECT 1 FROM sap_records sr_any WHERE {$sapAnyCond})
             AND (" . implode(' AND ', $condAct) . ")
         )
     )";
-    $paramsPos = array_merge($paramsPos, $sapParams, $actParams);
+    $paramsPos = array_merge($paramsPos, $sapParams, $sapAnyParams, $actParams);
 }
 
 // Terapkan pembatasan lokasi hanya untuk Kasbun; Kawil melihat semua
@@ -417,6 +462,11 @@ try {
                     "YEAR(tanggal_realisasi) > 0",
                 ];
                 $aggParams = $ids;
+
+                if ($adaKolWilayahSap && $wilayahAktifId >= 1 && $wilayahAktifId <= 7) {
+                    $aggCond[]   = "wilayah_id = ?";
+                    $aggParams[] = $wilayahAktifId;
+                }
 
                 if ($pakaiFilterTanggal) {
                     if ($tanggalMulai !== '') {

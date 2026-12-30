@@ -1,6 +1,11 @@
 <?php
 require dirname(__DIR__) . '/config/database.php';
 
+$scopePath = dirname(__DIR__) . '/includes/scope_wilayah.php';
+if (is_file($scopePath)) {
+    require_once $scopePath;
+}
+
 function kembali(string $status, string $pesan): never
 {
     header(
@@ -19,13 +24,31 @@ if ($batchId <= 0) {
     kembali('gagal', 'ID riwayat impor tidak valid.');
 }
 
+$wilayahAktifId = function_exists('resolveWilayahAktifId') ? resolveWilayahAktifId($pdo) : 2;
+$lintasWilayah  = function_exists('userBisaLintasWilayah') ? userBisaLintasWilayah() : false;
+
 try {
-    $cek = $pdo->prepare("SELECT nama_file FROM import_batches WHERE id = ?");
+    $kolBatch = $pdo->query("SHOW COLUMNS FROM import_batches")->fetchAll(PDO::FETCH_COLUMN);
+    $adaKolWilayah = in_array('wilayah_id', $kolBatch, true);
+
+    if ($adaKolWilayah) {
+        $cek = $pdo->prepare("SELECT nama_file, wilayah_id FROM import_batches WHERE id = ?");
+    } else {
+        $cek = $pdo->prepare("SELECT nama_file, NULL AS wilayah_id FROM import_batches WHERE id = ?");
+    }
     $cek->execute([$batchId]);
     $batch = $cek->fetch(PDO::FETCH_ASSOC);
 
     if (!$batch) {
         kembali('gagal', 'Data riwayat impor tidak ditemukan atau sudah dihapus.');
+    }
+
+    $batchWilayahId = isset($batch['wilayah_id']) && is_numeric($batch['wilayah_id'])
+        ? (int) $batch['wilayah_id']
+        : $wilayahAktifId;
+
+    if ($adaKolWilayah && !$lintasWilayah && $batchWilayahId !== $wilayahAktifId) {
+        kembali('gagal', 'Batch impor ini bukan milik wilayah aktif Anda.');
     }
 
     $pdo->beginTransaction();
@@ -53,6 +76,25 @@ try {
 
     $delBatch = $pdo->prepare("DELETE FROM import_batches WHERE id = ?");
     $delBatch->execute([$batchId]);
+
+    if ($batchWilayahId >= 1 && $batchWilayahId <= 7) {
+        $cekSisa = $pdo->prepare("
+            SELECT
+                (SELECT COUNT(*) FROM activities WHERE wilayah_id = :w1) +
+                (SELECT COUNT(*) FROM sap_records WHERE wilayah_id = :w2) +
+                (SELECT COUNT(*) FROM import_batches WHERE wilayah_id = :w3)
+        ");
+        $cekSisa->execute([
+            ':w1' => $batchWilayahId,
+            ':w2' => $batchWilayahId,
+            ':w3' => $batchWilayahId,
+        ]);
+        $totalSisa = (int) $cekSisa->fetchColumn();
+        $statusBaru = $totalSisa > 0 ? 'aktif' : 'kosong';
+
+        $pdo->prepare("UPDATE wilayah SET status_import = ? WHERE id = ?")
+            ->execute([$statusBaru, $batchWilayahId]);
+    }
 
     $pdo->commit();
 
