@@ -377,73 +377,95 @@ try {
     }
 
     if ($totalData > 0) {
+        $limitInt  = (int) $batas;
+        $offsetInt = (int) $offset;
+
         $stmtIds = $pdo->prepare("
             SELECT a.id
             FROM activities a
             {$sqlWherePos}
             ORDER BY a.tanggal_realisasi {$arahUrut}, a.id {$arahUrut}
-            LIMIT " . (int) $batas . " OFFSET " . (int) $offset
-        );
+            LIMIT {$limitInt} OFFSET {$offsetInt}
+        ");
         $stmtIds->execute($paramsPos);
-        $ids = array_map('intval', $stmtIds->fetchAll(PDO::FETCH_COLUMN));
+        $ids = array_values(array_unique(array_filter(array_map('intval', $stmtIds->fetchAll(PDO::FETCH_COLUMN)))));
 
         if (!empty($ids)) {
             $inPh = implode(', ', array_fill(0, count($ids), '?'));
 
-            $aggCond   = ["activity_id IN ({$inPh})", "tanggal_realisasi IS NOT NULL", "tanggal_realisasi <> '0000-00-00'"];
-            $aggParams = $ids;
-
-            if ($pakaiFilterTanggal) {
-                if ($tanggalMulai !== '') {
-                    $aggCond[]   = "tanggal_realisasi >= ?";
-                    $aggParams[] = $tanggalMulai;
-                }
-                if ($tanggalAkhir !== '') {
-                    $aggCond[]   = "tanggal_realisasi <= ?";
-                    $aggParams[] = $tanggalAkhir;
-                }
+            $rowsAct = [];
+            try {
+                $stmtAct = $pdo->prepare("
+                    SELECT
+                        id, wilayah, lokasi, status_tanaman,
+                        deskripsi, kode_aktivitas, tanggal_realisasi
+                    FROM activities
+                    WHERE id IN ({$inPh})
+                ");
+                $stmtAct->execute($ids);
+                $rowsAct = $stmtAct->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $eAct) {
+                error_log('aktivitas.php act error: ' . $eAct->getMessage());
+                $queryError = 'Gagal memuat detail aktivitas: ' . $eAct->getMessage();
             }
 
-            $stmtAgg = $pdo->prepare("
-                SELECT
-                    activity_id,
-                    MIN(tanggal_realisasi) AS tgl_awal_sap,
-                    MAX(tanggal_realisasi) AS tgl_akhir_sap,
-                    COUNT(*) AS jumlah_baris_sap
-                FROM sap_records
-                WHERE " . implode(' AND ', $aggCond) . "
-                GROUP BY activity_id
-            ");
-            $stmtAgg->execute($aggParams);
             $aggMap = [];
-            foreach ($stmtAgg->fetchAll(PDO::FETCH_ASSOC) as $ar) {
-                $aggMap[(int) $ar['activity_id']] = $ar;
+            try {
+                $aggCond   = ["activity_id IN ({$inPh})", "tanggal_realisasi IS NOT NULL", "tanggal_realisasi <> '0000-00-00'"];
+                $aggParams = $ids;
+
+                if ($pakaiFilterTanggal) {
+                    if ($tanggalMulai !== '') {
+                        $aggCond[]   = "tanggal_realisasi >= ?";
+                        $aggParams[] = $tanggalMulai;
+                    }
+                    if ($tanggalAkhir !== '') {
+                        $aggCond[]   = "tanggal_realisasi <= ?";
+                        $aggParams[] = $tanggalAkhir;
+                    }
+                }
+
+                $stmtAgg = $pdo->prepare("
+                    SELECT
+                        activity_id,
+                        MIN(tanggal_realisasi) AS tgl_awal_sap,
+                        MAX(tanggal_realisasi) AS tgl_akhir_sap,
+                        COUNT(*) AS jumlah_baris_sap
+                    FROM sap_records
+                    WHERE " . implode(' AND ', $aggCond) . "
+                    GROUP BY activity_id
+                ");
+                $stmtAgg->execute($aggParams);
+                foreach ($stmtAgg->fetchAll(PDO::FETCH_ASSOC) as $ar) {
+                    $aggMap[(int) $ar['activity_id']] = $ar;
+                }
+            } catch (Throwable $eAgg) {
+                error_log('aktivitas.php agg error: ' . $eAgg->getMessage());
+                if ($queryError === '') {
+                    $queryError = 'Sebagian ringkasan SAP gagal dimuat: ' . $eAgg->getMessage();
+                }
             }
 
-            $stmtAct = $pdo->prepare("
-                SELECT
-                    id, wilayah, lokasi, status_tanaman,
-                    deskripsi, kode_aktivitas, tanggal_realisasi
-                FROM activities
-                WHERE id IN ({$inPh})
-                ORDER BY tanggal_realisasi {$arahUrut}, id {$arahUrut}
-            ");
-            $stmtAct->execute($ids);
-            $rowsAct = $stmtAct->fetchAll(PDO::FETCH_ASSOC);
-
+            $byId = [];
             foreach ($rowsAct as $r) {
                 $aid = (int) $r['id'];
                 $agg = $aggMap[$aid] ?? null;
                 $r['tgl_awal_sap']     = $agg['tgl_awal_sap'] ?? null;
                 $r['tgl_akhir_sap']    = $agg['tgl_akhir_sap'] ?? null;
                 $r['jumlah_baris_sap'] = (int) ($agg['jumlah_baris_sap'] ?? 0);
-                $aktivitas[] = $r;
+                $byId[$aid] = $r;
+            }
+
+            foreach ($ids as $aid) {
+                if (isset($byId[$aid])) {
+                    $aktivitas[] = $byId[$aid];
+                }
             }
         }
     }
 } catch (Throwable $e) {
     error_log('aktivitas.php query error: ' . $e->getMessage());
-    $queryError = 'Terjadi kendala saat memuat data aktivitas untuk rentang tanggal tersebut.';
+    $queryError = 'Terjadi kendala saat memuat data aktivitas untuk rentang tanggal tersebut (' . $e->getMessage() . ').';
 }
 
 if (!function_exists('urlHalaman')) {
