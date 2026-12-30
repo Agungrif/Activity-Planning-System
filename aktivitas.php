@@ -187,7 +187,6 @@ try {
             }
         }
 
-        // Tambahkan user role kasbun yang belum punya baris di tabel kasbun
         if ($hasUsers) {
             $stmtUK = $pdo->query("
                 SELECT id, username, nama_lengkap
@@ -256,7 +255,6 @@ try {
                     }
                 }
 
-                // Fallback tambahan jika kasbun_lokasi kosong tapi kode KASBUN_N punya user_lokasi via username kasbunN
                 if (empty($lokasiKasbunFilter) && $hasUserLok && $hasUsers && preg_match('/^KASBUN_(\d+)$/', (string) $dipilihRow['kode_kasbun'], $m)) {
                     $stmtU = $pdo->prepare("SELECT id FROM users WHERE LOWER(TRIM(username)) = ? LIMIT 1");
                     $stmtU->execute(['kasbun' . $m[1]]);
@@ -302,22 +300,8 @@ if ($wilayahDipilih !== '') {
     $params['wilayah'] = $wilayahDipilih;
 }
 
-// Kondisi tanggal reusable untuk JOIN / agregasi rentang yang cocok dengan filter
-$condSapTanggalParts = [
-    "sr_t.tanggal_realisasi IS NOT NULL",
-    "sr_t.tanggal_realisasi <> '0000-00-00'",
-];
-$paramsTanggal = [];
-
-if ($tanggalMulai !== '') {
-    $condSapTanggalParts[] = "sr_t.tanggal_realisasi >= :tgl_mulai";
-    $paramsTanggal['tgl_mulai'] = $tanggalMulai;
-}
-if ($tanggalAkhir !== '') {
-    $condSapTanggalParts[] = "sr_t.tanggal_realisasi <= :tgl_akhir";
-    $paramsTanggal['tgl_akhir'] = $tanggalAkhir;
-}
-$condSapTanggalSql = implode(' AND ', $condSapTanggalParts);
+$joinTanggalParts = [];
+$paramsJoinTanggal = [];
 
 if ($pakaiFilterTanggal) {
     $condExists = "
@@ -332,12 +316,18 @@ if ($pakaiFilterTanggal) {
         $condFallback .= " AND a.tanggal_realisasi >= :fb_mulai";
         $params['f_mulai'] = $tanggalMulai;
         $params['fb_mulai'] = $tanggalMulai;
+
+        $joinTanggalParts[] = "sr.tanggal_realisasi >= :j_mulai";
+        $paramsJoinTanggal['j_mulai'] = $tanggalMulai;
     }
     if ($tanggalAkhir !== '') {
         $condExists .= " AND sr_f.tanggal_realisasi <= :f_akhir";
         $condFallback .= " AND a.tanggal_realisasi <= :fb_akhir";
         $params['f_akhir'] = $tanggalAkhir;
         $params['fb_akhir'] = $tanggalAkhir;
+
+        $joinTanggalParts[] = "sr.tanggal_realisasi <= :j_akhir";
+        $paramsJoinTanggal['j_akhir'] = $tanggalAkhir;
     }
 
     $where[] = "(
@@ -389,15 +379,14 @@ if ($halaman > $totalHalaman) {
     $offset = ($halaman - 1) * $batas;
 }
 
-// Jika filter tanggal aktif, JOIN hanya baris SAP yang masuk rentang filter agar
-// kolom Rentang Tanggal dan Baris SAP menampilkan data sesuai filter.
-$joinSapSql = $pakaiFilterTanggal
-    ? "LEFT JOIN sap_records sr ON sr.activity_id = a.id AND (" . str_replace('sr_t.', 'sr.', $condSapTanggalSql) . ")"
-    : "LEFT JOIN sap_records sr ON sr.activity_id = a.id";
+$joinSapSql = "LEFT JOIN sap_records sr ON sr.activity_id = a.id";
+if ($pakaiFilterTanggal && !empty($joinTanggalParts)) {
+    $joinSapSql .= " AND sr.tanggal_realisasi IS NOT NULL AND sr.tanggal_realisasi <> '0000-00-00' AND " . implode(' AND ', $joinTanggalParts);
+}
 
 $orderExpr = $pakaiFilterTanggal
-    ? "COALESCE(MAX(sr.tanggal_realisasi), a.tanggal_realisasi) $arahUrut, a.id $arahUrut"
-    : "a.tanggal_realisasi $arahUrut, a.id $arahUrut";
+    ? "COALESCE(MAX(sr.tanggal_realisasi), a.tanggal_realisasi) {$arahUrut}, a.id {$arahUrut}"
+    : "a.tanggal_realisasi {$arahUrut}, a.id {$arahUrut}";
 
 $sql = "
     SELECT
@@ -421,7 +410,7 @@ $sql = "
     LIMIT {$batas} OFFSET {$offset}
 ";
 
-$paramsQuery = $pakaiFilterTanggal ? array_merge($params, $paramsTanggal) : $params;
+$paramsQuery = array_merge($paramsJoinTanggal, $params);
 $stmt = $pdo->prepare($sql);
 $stmt->execute($paramsQuery);
 $aktivitas = $stmt->fetchAll();
