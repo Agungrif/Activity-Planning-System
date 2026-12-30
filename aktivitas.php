@@ -291,91 +291,74 @@ try {
     $lokasiKasbunFilter = [];
 }
 
-$where  = [];
-$params = [];
+$wherePos  = [];
+$paramsPos = [];
 
 if ($cari !== '') {
-    $where[] = "(
-        a.deskripsi LIKE :cari1
-        OR a.kode_aktivitas LIKE :cari2
-        OR a.lokasi LIKE :cari3
-        OR a.status_tanaman LIKE :cari4
+    $wherePos[] = "(
+        a.deskripsi LIKE ?
+        OR a.kode_aktivitas LIKE ?
+        OR a.lokasi LIKE ?
+        OR a.status_tanaman LIKE ?
     )";
     $kata = '%' . $cari . '%';
-    $params['cari1'] = $kata;
-    $params['cari2'] = $kata;
-    $params['cari3'] = $kata;
-    $params['cari4'] = $kata;
+    array_push($paramsPos, $kata, $kata, $kata, $kata);
 }
 
 if ($wilayahDipilih !== '') {
-    $where[] = 'a.wilayah = :wilayah';
-    $params['wilayah'] = $wilayahDipilih;
+    $wherePos[] = 'a.wilayah = ?';
+    $paramsPos[] = $wilayahDipilih;
 }
 
-$joinTanggalParts  = [];
-$paramsJoinTanggal = [];
-
 if ($pakaiFilterTanggal) {
-    $condExists   = "sr_f.activity_id = a.id AND sr_f.tanggal_realisasi IS NOT NULL AND sr_f.tanggal_realisasi <> '0000-00-00'";
-    $condFallback = "a.tanggal_realisasi IS NOT NULL AND a.tanggal_realisasi <> '0000-00-00'";
+    $condSap   = ["sr_f.activity_id = a.id", "sr_f.tanggal_realisasi IS NOT NULL", "sr_f.tanggal_realisasi <> '0000-00-00'"];
+    $condAct   = ["a.tanggal_realisasi IS NOT NULL", "a.tanggal_realisasi <> '0000-00-00'"];
+    $sapParams = [];
+    $actParams = [];
 
     if ($tanggalMulai !== '') {
-        $condExists   .= " AND sr_f.tanggal_realisasi >= :f_mulai";
-        $condFallback .= " AND a.tanggal_realisasi >= :fb_mulai";
-        $params['f_mulai']  = $tanggalMulai;
-        $params['fb_mulai'] = $tanggalMulai;
-
-        $joinTanggalParts[] = "sr.tanggal_realisasi >= :j_mulai";
-        $paramsJoinTanggal['j_mulai'] = $tanggalMulai;
+        $condSap[]   = "sr_f.tanggal_realisasi >= ?";
+        $sapParams[] = $tanggalMulai;
+        $condAct[]   = "a.tanggal_realisasi >= ?";
+        $actParams[] = $tanggalMulai;
     }
     if ($tanggalAkhir !== '') {
-        $condExists   .= " AND sr_f.tanggal_realisasi <= :f_akhir";
-        $condFallback .= " AND a.tanggal_realisasi <= :fb_akhir";
-        $params['f_akhir']  = $tanggalAkhir;
-        $params['fb_akhir'] = $tanggalAkhir;
-
-        $joinTanggalParts[] = "sr.tanggal_realisasi <= :j_akhir";
-        $paramsJoinTanggal['j_akhir'] = $tanggalAkhir;
+        $condSap[]   = "sr_f.tanggal_realisasi <= ?";
+        $sapParams[] = $tanggalAkhir;
+        $condAct[]   = "a.tanggal_realisasi <= ?";
+        $actParams[] = $tanggalAkhir;
     }
 
-    $where[] = "(
-        EXISTS (SELECT 1 FROM sap_records sr_f WHERE {$condExists})
+    $wherePos[] = "(
+        EXISTS (SELECT 1 FROM sap_records sr_f WHERE " . implode(' AND ', $condSap) . ")
         OR (
             NOT EXISTS (SELECT 1 FROM sap_records sr_any WHERE sr_any.activity_id = a.id)
-            AND ({$condFallback})
+            AND (" . implode(' AND ', $condAct) . ")
         )
     )";
+    $paramsPos = array_merge($paramsPos, $sapParams, $actParams);
 }
 
 // Terapkan pembatasan lokasi hanya untuk Kasbun; Kawil melihat semua
 if ($isKasbun) {
     if (!empty($lokasiKasbun)) {
-        $placeholders = [];
-        foreach ($lokasiKasbun as $idx => $kodeLok) {
-            $key = 'kasbun_lok_' . $idx;
-            $placeholders[] = ':' . $key;
-            $params[$key] = $kodeLok;
-        }
-        $where[] = 'UPPER(TRIM(a.lokasi)) IN (' . implode(', ', $placeholders) . ')';
+        $ph = implode(', ', array_fill(0, count($lokasiKasbun), '?'));
+        $wherePos[] = "UPPER(TRIM(a.lokasi)) IN ({$ph})";
+        $paramsPos = array_merge($paramsPos, $lokasiKasbun);
     } else {
-        $where[] = '1 = 0';
+        $wherePos[] = '1 = 0';
     }
 } elseif ($kasbunDipilih !== '') {
     if (!empty($lokasiKasbunFilter)) {
-        $placeholders = [];
-        foreach ($lokasiKasbunFilter as $idx => $kodeLok) {
-            $key = 'filter_kb_lok_' . $idx;
-            $placeholders[] = ':' . $key;
-            $params[$key] = $kodeLok;
-        }
-        $where[] = 'UPPER(TRIM(a.lokasi)) IN (' . implode(', ', $placeholders) . ')';
+        $ph = implode(', ', array_fill(0, count($lokasiKasbunFilter), '?'));
+        $wherePos[] = "UPPER(TRIM(a.lokasi)) IN ({$ph})";
+        $paramsPos = array_merge($paramsPos, $lokasiKasbunFilter);
     } else {
-        $where[] = '1 = 0';
+        $wherePos[] = '1 = 0';
     }
 }
 
-$sqlWhere = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+$sqlWherePos = $wherePos ? ' WHERE ' . implode(' AND ', $wherePos) : '';
 
 $totalData    = 0;
 $totalHalaman = 1;
@@ -383,9 +366,8 @@ $aktivitas    = [];
 $queryError   = '';
 
 try {
-    $sqlHitung = "SELECT COUNT(DISTINCT a.id) FROM activities a" . $sqlWhere;
-    $stmtHitung = $pdo->prepare($sqlHitung);
-    $stmtHitung->execute($params);
+    $stmtHitung = $pdo->prepare("SELECT COUNT(*) FROM activities a" . $sqlWherePos);
+    $stmtHitung->execute($paramsPos);
     $totalData = (int) $stmtHitung->fetchColumn();
 
     $totalHalaman = max(1, (int) ceil($totalData / $batas));
@@ -394,48 +376,71 @@ try {
         $offset  = ($halaman - 1) * $batas;
     }
 
-    $joinSapSql = "LEFT JOIN sap_records sr ON sr.activity_id = a.id";
-    if ($pakaiFilterTanggal && !empty($joinTanggalParts)) {
-        $joinSapSql .= " AND sr.tanggal_realisasi IS NOT NULL AND sr.tanggal_realisasi <> '0000-00-00' AND " . implode(' AND ', $joinTanggalParts);
+    if ($totalData > 0) {
+        $stmtIds = $pdo->prepare("
+            SELECT a.id
+            FROM activities a
+            {$sqlWherePos}
+            ORDER BY a.tanggal_realisasi {$arahUrut}, a.id {$arahUrut}
+            LIMIT " . (int) $batas . " OFFSET " . (int) $offset
+        );
+        $stmtIds->execute($paramsPos);
+        $ids = array_map('intval', $stmtIds->fetchAll(PDO::FETCH_COLUMN));
+
+        if (!empty($ids)) {
+            $inPh = implode(', ', array_fill(0, count($ids), '?'));
+
+            $aggCond   = ["activity_id IN ({$inPh})", "tanggal_realisasi IS NOT NULL", "tanggal_realisasi <> '0000-00-00'"];
+            $aggParams = $ids;
+
+            if ($pakaiFilterTanggal) {
+                if ($tanggalMulai !== '') {
+                    $aggCond[]   = "tanggal_realisasi >= ?";
+                    $aggParams[] = $tanggalMulai;
+                }
+                if ($tanggalAkhir !== '') {
+                    $aggCond[]   = "tanggal_realisasi <= ?";
+                    $aggParams[] = $tanggalAkhir;
+                }
+            }
+
+            $stmtAgg = $pdo->prepare("
+                SELECT
+                    activity_id,
+                    MIN(tanggal_realisasi) AS tgl_awal_sap,
+                    MAX(tanggal_realisasi) AS tgl_akhir_sap,
+                    COUNT(*) AS jumlah_baris_sap
+                FROM sap_records
+                WHERE " . implode(' AND ', $aggCond) . "
+                GROUP BY activity_id
+            ");
+            $stmtAgg->execute($aggParams);
+            $aggMap = [];
+            foreach ($stmtAgg->fetchAll(PDO::FETCH_ASSOC) as $ar) {
+                $aggMap[(int) $ar['activity_id']] = $ar;
+            }
+
+            $stmtAct = $pdo->prepare("
+                SELECT
+                    id, wilayah, lokasi, status_tanaman,
+                    deskripsi, kode_aktivitas, tanggal_realisasi
+                FROM activities
+                WHERE id IN ({$inPh})
+                ORDER BY tanggal_realisasi {$arahUrut}, id {$arahUrut}
+            ");
+            $stmtAct->execute($ids);
+            $rowsAct = $stmtAct->fetchAll(PDO::FETCH_ASSOC);
+
+            foreach ($rowsAct as $r) {
+                $aid = (int) $r['id'];
+                $agg = $aggMap[$aid] ?? null;
+                $r['tgl_awal_sap']     = $agg['tgl_awal_sap'] ?? null;
+                $r['tgl_akhir_sap']    = $agg['tgl_akhir_sap'] ?? null;
+                $r['jumlah_baris_sap'] = (int) ($agg['jumlah_baris_sap'] ?? 0);
+                $aktivitas[] = $r;
+            }
+        }
     }
-
-    $orderExpr = $pakaiFilterTanggal
-        ? "COALESCE(MAX(sr.tanggal_realisasi), a.tanggal_realisasi) {$arahUrut}, a.id {$arahUrut}"
-        : "a.tanggal_realisasi {$arahUrut}, a.id {$arahUrut}";
-
-    $sql = "
-        SELECT
-            a.id,
-            a.wilayah,
-            a.lokasi,
-            a.status_tanaman,
-            a.deskripsi,
-            a.kode_aktivitas,
-            a.tanggal_realisasi,
-            MIN(NULLIF(NULLIF(TRIM(CAST(sr.tanggal_realisasi AS CHAR)), ''), '0000-00-00')) AS tgl_awal_sap,
-            MAX(NULLIF(NULLIF(TRIM(CAST(sr.tanggal_realisasi AS CHAR)), ''), '0000-00-00')) AS tgl_akhir_sap,
-            COUNT(sr.id) AS jumlah_baris_sap
-        FROM activities a
-        {$joinSapSql}
-        {$sqlWhere}
-        GROUP BY
-            a.id, a.wilayah, a.lokasi, a.status_tanaman,
-            a.deskripsi, a.kode_aktivitas, a.tanggal_realisasi
-        ORDER BY {$orderExpr}
-        LIMIT {$batas} OFFSET {$offset}
-    ";
-
-    $paramsQuery = [];
-    foreach ($paramsJoinTanggal as $k => $v) {
-        $paramsQuery[ltrim($k, ':')] = $v;
-    }
-    foreach ($params as $k => $v) {
-        $paramsQuery[ltrim($k, ':')] = $v;
-    }
-
-    $stmt = $pdo->prepare($sql);
-    $stmt->execute($paramsQuery);
-    $aktivitas = $stmt->fetchAll(PDO::FETCH_ASSOC);
 } catch (Throwable $e) {
     error_log('aktivitas.php query error: ' . $e->getMessage());
     $queryError = 'Terjadi kendala saat memuat data aktivitas untuk rentang tanggal tersebut.';
