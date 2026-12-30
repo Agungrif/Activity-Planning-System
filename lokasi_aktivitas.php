@@ -486,12 +486,14 @@ renderGgfHeader(
     border-color: var(--ggf-green);
 }
 .la-filter-actions {
-    grid-column: 1 / -1;
     display: flex;
     gap: 8px;
-    flex-wrap: wrap;
-    justify-content: flex-start;
-    margin-top: 4px;
+    flex-wrap: nowrap;
+    align-items: center;
+    align-self: end;
+}
+.la-filter-actions .ggf-btn {
+    white-space: nowrap;
 }
 .la-grid {
     display: grid;
@@ -604,7 +606,7 @@ renderGgfHeader(
 }
 @media (max-width: 560px) {
     .la-filter-grid { grid-template-columns: 1fr; }
-    .la-filter-actions { grid-column: 1 / -1; }
+    .la-filter-actions { flex-wrap: wrap; align-self: stretch; }
     .la-filter-actions .ggf-btn { flex: 1 1 auto; text-align: center; }
     .la-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 }

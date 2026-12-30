@@ -1,4 +1,8 @@
 <?php
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/includes/layout.php';
 
@@ -59,6 +63,9 @@ if ($tanggalMulai !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggalMulai))
 if ($tanggalAkhir !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggalAkhir)) {
     $tanggalAkhir = '';
 }
+if ($tanggalMulai !== '' && $tanggalAkhir !== '' && $tanggalMulai > $tanggalAkhir) {
+    [$tanggalMulai, $tanggalAkhir] = [$tanggalAkhir, $tanggalMulai];
+}
 
 $pakaiFilterTanggal = ($tanggalMulai !== '' || $tanggalAkhir !== '');
 
@@ -71,8 +78,8 @@ $batas   = 20;
 $offset  = ($halaman - 1) * $batas;
 
 // Deteksi role & jabatan user login secara aman
-$userLogin = $_SESSION['user_login'] ?? [];
-$roleRaw   = strtolower(trim((string) (is_array($userLogin) ? ($userLogin['role'] ?? '') : '')));
+$userLogin  = $_SESSION['user_login'] ?? [];
+$roleRaw    = strtolower(trim((string) (is_array($userLogin) ? ($userLogin['role'] ?? '') : '')));
 $jabatanRaw = strtolower(trim((string) (is_array($userLogin) ? ($userLogin['jabatan'] ?? '') : '')));
 
 $isKasbun = ($roleRaw === 'kasbun') || ($roleRaw === '' && strpos($jabatanRaw, 'kasbun') !== false);
@@ -133,10 +140,10 @@ $lokasiKasbunFilter = [];
 $namaKasbunTerpilih = '';
 
 try {
-    $hasKasbun = muTableExists($pdo, 'kasbun');
+    $hasKasbun    = muTableExists($pdo, 'kasbun');
     $hasKasbunLok = muTableExists($pdo, 'kasbun_lokasi');
-    $hasUserLok = muTableExists($pdo, 'user_lokasi');
-    $hasUsers = muTableExists($pdo, 'users');
+    $hasUserLok   = muTableExists($pdo, 'user_lokasi');
+    $hasUsers     = muTableExists($pdo, 'users');
 
     if (!$isKasbun) {
         $mapKasbun = [];
@@ -368,7 +375,7 @@ if ($isKasbun) {
 
 $sqlWhere = $where ? ' WHERE ' . implode(' AND ', $where) : '';
 
-$sqlHitung = "SELECT COUNT(*) FROM activities a" . $sqlWhere;
+$sqlHitung = "SELECT COUNT(DISTINCT a.id) FROM activities a" . $sqlWhere;
 $stmtHitung = $pdo->prepare($sqlHitung);
 $stmtHitung->execute($params);
 $totalData = (int) $stmtHitung->fetchColumn();
@@ -410,10 +417,25 @@ $sql = "
     LIMIT {$batas} OFFSET {$offset}
 ";
 
-$paramsQuery = array_merge($paramsJoinTanggal, $params);
-$stmt = $pdo->prepare($sql);
-$stmt->execute($paramsQuery);
-$aktivitas = $stmt->fetchAll();
+$paramsQuery = [];
+foreach ($paramsJoinTanggal as $k => $v) {
+    $paramsQuery[ltrim($k, ':')] = $v;
+}
+foreach ($params as $k => $v) {
+    $paramsQuery[ltrim($k, ':')] = $v;
+}
+
+$aktivitas = [];
+$queryError = '';
+
+try {
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($paramsQuery);
+    $aktivitas = $stmt->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {
+    error_log('aktivitas.php query error: ' . $e->getMessage());
+    $queryError = 'Terjadi kendala saat memuat data aktivitas untuk rentang tanggal tersebut.';
+}
 
 if (!function_exists('urlHalaman')) {
     function urlHalaman(int $nomor): string {
@@ -690,6 +712,10 @@ table.akt-table tbody tr:hover td {
             <span class="akt-count">Halaman <?= $halaman ?> / <?= $totalHalaman ?></span>
         </div>
     </div>
+
+    <?php if ($queryError !== ''): ?>
+        <div class="akt-empty"><?= h($queryError) ?></div>
+    <?php endif; ?>
 
     <div class="akt-table-wrap">
         <table class="akt-table">
