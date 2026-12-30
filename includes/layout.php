@@ -686,7 +686,11 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
             }
 
             /* Tabel iOS */
-            .table-wrap {
+            .table-wrap,
+            body .rn-table-wrap,
+            body .akt-table-wrap,
+            body .imp-table-wrap,
+            body .fc-modal-table-wrap {
                 max-height: 480px;
                 overflow-y: auto;
                 overflow-x: auto;
@@ -788,6 +792,50 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
             .table-wrap tbody tr:active,
             .ggf-content table tbody tr:active {
                 background-color: var(--ggf-green-soft) !important;
+            }
+
+            /* Pin 5 kolom pertama (No., Wilayah, Lokasi, Status Tanaman, Deskripsi Aktivitas) saat scroll horizontal */
+            .table-wrap th[data-ggf-pin],
+            .table-wrap td[data-ggf-pin],
+            .ggf-content table th[data-ggf-pin],
+            .ggf-content table td[data-ggf-pin] {
+                position: sticky;
+                background-clip: padding-box;
+            }
+            .table-wrap tbody td[data-ggf-pin],
+            .ggf-content table tbody td[data-ggf-pin] {
+                z-index: 2;
+                background-color: var(--ggf-surface);
+            }
+            .table-wrap tbody tr:nth-child(even) td[data-ggf-pin],
+            .ggf-content table tbody tr:nth-child(even) td[data-ggf-pin] {
+                background-color: #f8fbf9;
+            }
+            :root[data-theme="dark"] .table-wrap tbody tr:nth-child(even) td[data-ggf-pin],
+            :root[data-theme="dark"] .ggf-content table tbody tr:nth-child(even) td[data-ggf-pin] {
+                background-color: var(--glass-row);
+            }
+            .table-wrap tbody tr:hover td[data-ggf-pin],
+            .ggf-content table tbody tr:hover td[data-ggf-pin] {
+                background-color: var(--ggf-green-soft) !important;
+            }
+            .table-wrap thead th[data-ggf-pin],
+            .ggf-content table thead th[data-ggf-pin] {
+                z-index: 5;
+                background: linear-gradient(180deg, #1b722f 0%, var(--ggf-green-dark) 100%) !important;
+            }
+            .table-wrap th[data-ggf-pin-last],
+            .table-wrap td[data-ggf-pin-last],
+            .ggf-content table th[data-ggf-pin-last],
+            .ggf-content table td[data-ggf-pin-last] {
+                box-shadow: 3px 0 8px -3px rgba(20, 91, 37, 0.16);
+                border-right: 1px solid var(--ggf-line);
+            }
+            :root[data-theme="dark"] .table-wrap th[data-ggf-pin-last],
+            :root[data-theme="dark"] .table-wrap td[data-ggf-pin-last],
+            :root[data-theme="dark"] .ggf-content table th[data-ggf-pin-last],
+            :root[data-theme="dark"] .ggf-content table td[data-ggf-pin-last] {
+                box-shadow: 3px 0 10px -3px rgba(0, 0, 0, 0.45);
             }
 
             /* Profil Dropdown di Topbar gaya iOS (popover) */
@@ -1034,13 +1082,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 }
             }
 
-            /* =================================================================
-               iOS untuk halaman lain (aktivitas, lokasi_aktivitas, rencana,
-               forecast, import). Hanya bentuk, jarak, bayangan & animasi.
-               Awalan "body" membuat aturan ini menang atas <style> tiap halaman
-               tanpa mengubah file halaman tersebut. Tidak ada warna baru.
-               ================================================================= */
-
             @keyframes ggf-ios-fade {
                 from { opacity: 0; }
                 to   { opacity: 1; }
@@ -1054,7 +1095,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 to   { opacity: 1; transform: translateY(0) scale(1); }
             }
 
-            /* ---- Label, input, select pada form filter ---- */
             body .la-filter-grid label,
             body .rn-field label,
             body .fc-field label,
@@ -1079,7 +1119,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                     background-color 0.25s var(--ios-ease);
             }
 
-            /* Panah select (background shorthand halaman menghapusnya, jadi dipasang ulang) */
             body .la-filter-grid select,
             body .rn-field select,
             body .fc-field select,
@@ -1101,7 +1140,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 box-shadow: 0 0 0 3.5px rgba(30, 126, 52, 0.14);
             }
 
-            /* ---- Daftar saran (autocomplete) menjadi popover ---- */
             body .ac-list {
                 margin-top: 6px;
                 border: var(--ios-hairline) solid var(--ggf-line);
@@ -1132,13 +1170,11 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 padding: 12px 14px;
             }
 
-            /* ---- Baris aksi di bawah form ---- */
             body .rn-actions,
             body .fc-actions {
                 border-top-width: var(--ios-hairline);
             }
 
-            /* ---- Kartu metrik ---- */
             body .rn-metric,
             body .fc-metric {
                 border-width: var(--ios-hairline);
@@ -1152,7 +1188,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 font-variant-numeric: tabular-nums;
             }
 
-            /* ---- Pembungkus tabel ---- */
             body .rn-table-wrap,
             body .akt-table-wrap,
             body .imp-table-wrap {
@@ -1179,7 +1214,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 border-bottom: 0;
             }
 
-            /* ---- Lencana / badge: bentuk pil ---- */
             body .rn-status,
             body .badge-waktu,
             body .badge-tk,
@@ -1197,7 +1231,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 padding: 4px 10px;
             }
 
-            /* ---- Tombol kecil di dalam tabel ---- */
             body .rn-btn-detail,
             body .imp-btn-del {
                 min-height: 34px;
@@ -1223,7 +1256,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 text-underline-offset: 3px;
             }
 
-            /* ---- Kartu lokasi (lokasi_aktivitas) ---- */
             body .la-loc-btn {
                 min-height: 44px;
                 border-width: var(--ios-hairline);
@@ -1232,7 +1264,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 font-family: inherit;
                 -webkit-user-select: none;
                 user-select: none;
-                /* garis hijau atas diganti inset shadow agar mengikuti sudut membulat */
                 box-shadow: inset 0 4px 0 var(--ggf-green), var(--ios-shadow-1);
                 transition:
                     transform 0.25s var(--ios-ease),
@@ -1259,20 +1290,17 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 gap: 14px;
             }
 
-            /* ---- Keadaan kosong ---- */
             body .la-empty-state,
             body .rn-empty {
                 border-radius: var(--ios-radius-l);
             }
 
-            /* ---- Notifikasi impor ---- */
             body .imp-notice {
                 border-width: var(--ios-hairline);
                 border-radius: var(--ios-radius-m);
                 animation: ggf-ios-drop 0.4s var(--ios-ease) both;
             }
 
-            /* ---- Input file (import) ---- */
             body .imp-file-input {
                 border-width: var(--ios-hairline);
                 border-radius: var(--ios-radius-m);
@@ -1296,7 +1324,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 background: #dff0e3;
             }
 
-            /* ---- Paginasi (aktivitas) ---- */
             body .akt-pages a,
             body .akt-pages span {
                 display: inline-flex;
@@ -1316,7 +1343,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 letter-spacing: -0.015em;
             }
 
-            /* ---- Modal: lembar (sheet) iOS ---- */
             body .la-modal-backdrop,
             body .rn-modal-backdrop,
             body .fc-modal-backdrop {
@@ -1333,7 +1359,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 animation: ggf-ios-pop 0.42s var(--ios-spring) both;
             }
 
-            /* Garis emas/hijau di atas modal dipindah ke header agar mengikuti lengkungan */
             body .la-modal,
             body .rn-modal {
                 border-top: 0;
@@ -1404,7 +1429,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
             }
 
             @media (max-width: 820px) {
-                /* 16px mencegah zoom otomatis Safari iOS pada select halaman-halaman ini */
                 body .la-filter-grid select,
                 body .rn-field input,
                 body .rn-field select,
@@ -1427,11 +1451,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 }
             }
 
-            /* =================================================================
-               iOS terbaru (gaya "Liquid Glass"): kaca tembus pandang, sudut
-               besar, kontrol berbentuk kapsul, sorotan tipis di tepi atas.
-               Hanya tampilan. Tidak ada warna baru di luar palet --ggf-*.
-               ================================================================= */
             :root {
                 --glass-hi: inset 0 1px 0 rgba(255, 255, 255, 0.75);
                 --glass-bg: rgba(255, 255, 255, 0.70);
@@ -1503,7 +1522,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 color: var(--ggf-text);
             }
 
-            /* Kartu, tombol & kontrol lebih membulat dan lembut */
             .ggf-card {
                 border-radius: 26px !important;
                 box-shadow: var(--glass-hi), var(--ios-shadow-1) !important;
@@ -1537,7 +1555,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 box-shadow: var(--glass-hi), var(--ios-shadow-1);
             }
 
-            /* Tema gelap: teks hijau tua dinaikkan ke hijau terang agar terbaca */
             :root[data-theme="dark"] .ggf-brand-text strong,
             :root[data-theme="dark"] .ggf-profile-btn,
             :root[data-theme="dark"] .ggf-profile-caret,
@@ -1553,7 +1570,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 box-shadow: var(--glass-hi), 0 12px 32px rgba(0, 0, 0, 0.45);
             }
 
-            /* Desktop: sidebar & topbar mengambang seperti panel kaca iOS */
             @media (min-width: 821px) {
                 .ggf-sidebar {
                     position: sticky;
@@ -1579,11 +1595,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 }
             }
 
-            /* =================================================================
-               Daftar pilihan (dropdown) select: kolom tertutup tidak terpotong
-               kasar, daftar terbuka mengikuti gaya iOS (popover kaca, sudut
-               membulat). Hanya tampilan; isi pilihan & logika tidak diubah.
-               ================================================================= */
             .ggf-content select,
             body .la-filter-grid select,
             body .rn-field select,
@@ -1594,7 +1605,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 overflow: hidden;
             }
 
-            /* Cadangan untuk browser lama: samakan font & warna daftar bawaan */
             select option {
                 font-family: inherit;
                 font-size: 14px;
@@ -1611,7 +1621,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 color: #6fd28a;
             }
 
-            /* Browser modern (Chrome/Edge terbaru): daftar bisa didesain penuh */
             @supports (appearance: base-select) {
                 .ggf-content select,
                 body .la-filter-grid select,
@@ -1695,11 +1704,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 }
             }
 
-            /* =================================================================
-               TEMA GELAP untuk seluruh halaman (dashboard, aktivitas, lokasi,
-               rencana, forecast, impor). Hanya warna tampilan; memakai warna
-               --ggf-* versi gelap + hijau terang #6fd28a untuk teks aksen.
-               ================================================================= */
             :root[data-theme="dark"] { color-scheme: dark; }
 
             .ggf-theme-btn {
@@ -1724,7 +1728,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
             :root[data-theme="dark"] .ggf-theme-btn .i-sun { display: block; }
             :root[data-theme="dark"] .ggf-theme-btn .i-moon { display: none; }
 
-            /* Permukaan (kartu, tabel, modal) */
             :root[data-theme="dark"] body .ggf-clock-box,
             :root[data-theme="dark"] body .ggf-cal-box,
             :root[data-theme="dark"] body .ggf-analytics-card,
@@ -1758,7 +1761,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 color: var(--ggf-text);
             }
 
-            /* Kolom isian & pilihan di halaman */
             :root[data-theme="dark"] body .akt-filters input,
             :root[data-theme="dark"] body .akt-filters select,
             :root[data-theme="dark"] body .la-filter-grid select,
@@ -1781,7 +1783,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                 color: var(--ggf-text);
             }
 
-            /* Teks berwarna hijau tua -> hijau terang */
             :root[data-theme="dark"] body .akt-toolbar h2,
             :root[data-theme="dark"] body .akt-kode,
             :root[data-theme="dark"] body .akt-pages a,
@@ -1818,7 +1819,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
             }
             :root[data-theme="dark"] body .ggf-cal-date { color: var(--ggf-text); }
 
-            /* Lencana & kotak berwarna */
             :root[data-theme="dark"] body .fc-note,
             :root[data-theme="dark"] body .fc-modal-banner,
             :root[data-theme="dark"] body .badge-durasi,
@@ -1864,7 +1864,6 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
             :root[data-theme="dark"] body table.rn-table td a,
             :root[data-theme="dark"] body table.imp-table td a { color: #6fd28a; }
 
-            /* Teks yang ditulis langsung (inline) di halaman */
             :root[data-theme="dark"] .ggf-content [style*="color:#145b25"] { color: #6fd28a !important; }
             :root[data-theme="dark"] .ggf-content [style*="background:#edf6ef"] { background: var(--ggf-green-soft) !important; border-color: var(--ggf-line) !important; }
 
@@ -2106,6 +2105,52 @@ function renderGgfFooter(): void {
                 }
             });
         }
+
+        // Pin 5 kolom pertama (No., Wilayah, Lokasi, Status Tanaman, Deskripsi Aktivitas) di tabel panjang ke samping
+        function ggfPinTableColumns() {
+            const PIN_COUNT = 5;
+            const tables = document.querySelectorAll('.ggf-content table');
+            tables.forEach(function (tbl) {
+                const wrap = tbl.parentElement;
+                const isWide = wrap && (tbl.scrollWidth > wrap.clientWidth + 8);
+                const theadRow = tbl.querySelector('thead tr');
+                const ths = theadRow ? Array.from(theadRow.children) : [];
+
+                tbl.querySelectorAll('[data-ggf-pin]').forEach(function (el) {
+                    el.removeAttribute('data-ggf-pin');
+                    el.removeAttribute('data-ggf-pin-last');
+                    el.style.left = '';
+                });
+
+                if (!isWide || ths.length <= PIN_COUNT) return;
+
+                const offsets = [];
+                let acc = 0;
+                for (let i = 0; i < PIN_COUNT; i++) {
+                    offsets.push(acc);
+                    acc += Math.round(ths[i].getBoundingClientRect().width);
+                }
+
+                const rows = Array.from(tbl.querySelectorAll('tr'));
+                rows.forEach(function (tr) {
+                    const cells = Array.from(tr.children);
+                    for (let i = 0; i < PIN_COUNT && i < cells.length; i++) {
+                        const cell = cells[i];
+                        cell.setAttribute('data-ggf-pin', String(i));
+                        cell.style.left = offsets[i] + 'px';
+                        if (i === PIN_COUNT - 1) {
+                            cell.setAttribute('data-ggf-pin-last', '1');
+                        }
+                    }
+                });
+            });
+        }
+
+        window.addEventListener('load', function () {
+            ggfPinTableColumns();
+            setTimeout(ggfPinTableColumns, 250);
+        });
+        window.addEventListener('resize', ggfPinTableColumns);
     })();
     </script>
     </body>
