@@ -311,8 +311,8 @@ if ($wilayahDipilih !== '') {
 }
 
 if ($pakaiFilterTanggal) {
-    $condSap   = ["sr_f.activity_id = a.id", "sr_f.tanggal_realisasi IS NOT NULL", "sr_f.tanggal_realisasi <> '0000-00-00'"];
-    $condAct   = ["a.tanggal_realisasi IS NOT NULL", "a.tanggal_realisasi <> '0000-00-00'"];
+    $condSap   = ["sr_f.activity_id = a.id", "sr_f.tanggal_realisasi IS NOT NULL", "YEAR(sr_f.tanggal_realisasi) > 0"];
+    $condAct   = ["a.tanggal_realisasi IS NOT NULL", "YEAR(a.tanggal_realisasi) > 0"];
     $sapParams = [];
     $actParams = [];
 
@@ -406,12 +406,16 @@ try {
                 $rowsAct = $stmtAct->fetchAll(PDO::FETCH_ASSOC);
             } catch (Throwable $eAct) {
                 error_log('aktivitas.php act error: ' . $eAct->getMessage());
-                $queryError = 'Gagal memuat detail aktivitas: ' . $eAct->getMessage();
+                $queryError = 'Gagal memuat detail aktivitas.';
             }
 
             $aggMap = [];
             try {
-                $aggCond   = ["activity_id IN ({$inPh})", "tanggal_realisasi IS NOT NULL", "tanggal_realisasi <> '0000-00-00'"];
+                $aggCond   = [
+                    "activity_id IN ({$inPh})",
+                    "tanggal_realisasi IS NOT NULL",
+                    "YEAR(tanggal_realisasi) > 0",
+                ];
                 $aggParams = $ids;
 
                 if ($pakaiFilterTanggal) {
@@ -442,7 +446,7 @@ try {
             } catch (Throwable $eAgg) {
                 error_log('aktivitas.php agg error: ' . $eAgg->getMessage());
                 if ($queryError === '') {
-                    $queryError = 'Sebagian ringkasan SAP gagal dimuat: ' . $eAgg->getMessage();
+                    $queryError = 'Sebagian ringkasan SAP gagal dimuat untuk rentang tanggal tersebut.';
                 }
             }
 
@@ -465,7 +469,7 @@ try {
     }
 } catch (Throwable $e) {
     error_log('aktivitas.php query error: ' . $e->getMessage());
-    $queryError = 'Terjadi kendala saat memuat data aktivitas untuk rentang tanggal tersebut (' . $e->getMessage() . ').';
+    $queryError = 'Terjadi kendala saat memuat data aktivitas untuk rentang tanggal tersebut.';
 }
 
 if (!function_exists('urlHalaman')) {
