@@ -1359,9 +1359,9 @@ function initJabatanBaru() {
         } else if (role === 'admin') {
             labels = ['Administrator Sistem'];
         } else if (role === 'kawil') {
-            labels = [`Kawil — ${wilayah}`, `Kepala Wilayah — ${wilayah}`];
+            labels = [`Kawil — ${wilayah}`];
         } else {
-            labels = [`Kasbun Area — ${wilayah}`, `Mandor Lapangan — ${wilayah}`, `Asisten Lapangan — ${wilayah}`, `Staf Estate — ${wilayah}`];
+            labels = [`Kasbun Area — ${wilayah}`];
         }
         jabatanSelect.replaceChildren(...labels.map(label => new Option(label, label)));
         jabatanSelect.add(new Option('Jabatan / keterangan lainnya…', '__custom__'));
