@@ -72,6 +72,35 @@ function normLokasiKode(string $lok): string {
     return strtoupper(preg_replace('/\s+/', ' ', trim($lok)) ?? '');
 }
 
+function aktNormalizeScopeToPositional(array $scope): array {
+    $sql = (string) ($scope['sql'] ?? '1 = 0');
+    $params = $scope['params'] ?? [];
+    if (!is_array($params) || $params === []) {
+        return ['sql' => $sql, 'params' => []];
+    }
+
+    if (array_is_list($params)) {
+        return ['sql' => $sql, 'params' => $params];
+    }
+
+    $orderedParams = [];
+    $convertedSql = preg_replace_callback('/:[a-zA-Z0-9_]+/', static function (array $m) use ($params, &$orderedParams): string {
+        $key = $m[0];
+        $keyNoColon = ltrim($key, ':');
+        if (array_key_exists($key, $params)) {
+            $orderedParams[] = $params[$key];
+            return '?';
+        }
+        if (array_key_exists($keyNoColon, $params)) {
+            $orderedParams[] = $params[$keyNoColon];
+            return '?';
+        }
+        return $key;
+    }, $sql);
+
+    return ['sql' => $convertedSql ?? $sql, 'params' => $orderedParams];
+}
+
 $cari           = trim($_GET['cari'] ?? '');
 $wilayahDipilih = trim($_GET['wilayah'] ?? '');
 if (strtoupper($wilayahDipilih) === 'AP1') {
@@ -345,8 +374,9 @@ try {
     $lokasiKasbunFilter = [];
 }
 
-$wherePos  = [$scopeAct['sql']];
-$paramsPos = $scopeAct['params'];
+$scopePos  = aktNormalizeScopeToPositional($scopeAct);
+$wherePos  = [$scopePos['sql']];
+$paramsPos = $scopePos['params'];
 
 if ($cari !== '') {
     $wherePos[] = "(
