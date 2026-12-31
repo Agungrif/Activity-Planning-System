@@ -1353,16 +1353,11 @@ function initJabatanBaru() {
     function refresh() {
         const role = roleSelect.value;
         const wilayah = wilayahSelect.value || 'AW02';
-        let labels;
-        if (role === 'superuser') {
-            labels = ['Super Admin'];
-        } else if (role === 'admin') {
-            labels = ['Administrator Sistem'];
-        } else if (role === 'kawil') {
-            labels = [`Kawil — ${wilayah}`];
-        } else {
-            labels = [`Kasbun Area — ${wilayah}`];
-        }
+        const jabatanKawil = `Kawil Area — ${wilayah}`;
+        const jabatanKasbun = `Kasbun Area — ${wilayah}`;
+        const labels = role === 'kawil'
+            ? [jabatanKawil, jabatanKasbun]
+            : [jabatanKasbun, jabatanKawil];
         jabatanSelect.replaceChildren(...labels.map(label => new Option(label, label)));
         jabatanSelect.add(new Option('Jabatan / keterangan lainnya…', '__custom__'));
         syncCustomInput();
