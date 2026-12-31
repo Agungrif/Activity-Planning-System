@@ -407,11 +407,12 @@ try {
                 COUNT(*) AS total_db,
                 COALESCE(MAX(hash_occurrence), 0) AS max_occ
             FROM sap_records
-            WHERE import_batch_id <> ?
+            WHERE wilayah_id = ?
+              AND import_batch_id <> ?
               AND source_hash IN ({$placeholders})
             GROUP BY source_hash
         ");
-        $params = array_merge([$batchId], $hashChunk);
+        $params = array_merge([$wilayahId, $batchId], $hashChunk);
         $stmtStats->execute($params);
 
         while ($rowStat = $stmtStats->fetch(PDO::FETCH_ASSOC)) {
@@ -467,19 +468,22 @@ try {
         )
     ");
 
-    $jumlahBaru = 0;
+$jumlahBaru = 0;
     $jumlahDuplikat = 0;
-    $occCounter = [];
+    $fileSeenCounter = [];
 
     foreach ($data as $record) {
         $hash = $record['_hash'];
-        $stat = $dbHashStats[$hash] ?? ['total_db' => 0, 'max_occ' => 0];
+        $fileSeenCounter[$hash] = ($fileSeenCounter[$hash] ?? 0) + 1;
+        $occurrenceInFile = $fileSeenCounter[$hash];
 
-        if (!isset($occCounter[$hash])) {
-            $occCounter[$hash] = $stat['max_occ'];
+        $dbMaxOcc = $dbHashStats[$hash]['max_occ'] ?? 0;
+
+        // Baris ini sudah pernah ada di file/batch sebelumnya pada wilayah yang sama
+        if ($occurrenceInFile <= $dbMaxOcc) {
+            $jumlahDuplikat++;
+            continue;
         }
-        $occCounter[$hash]++;
-        $occurrence = $occCounter[$hash];
 
         $activityKey = hash(
             'sha256',
@@ -527,7 +531,7 @@ try {
             $record['kode_aktivitas'],
             $record['_nomor_baris'],
             $hash,
-            $occurrence
+            $occurrenceInFile
         ];
 
         $simpanSAP->execute($paramsSAP);
@@ -535,21 +539,7 @@ try {
         if ($simpanSAP->rowCount() > 0) {
             $jumlahBaru++;
         } else {
-            // Jika masih bentrok uq_sap_source_occurrence, naikkan occurrence sampai masuk
-            $inserted = false;
-            for ($try = 0; $try < 50; $try++) {
-                $occCounter[$hash]++;
-                $paramsSAP[count($paramsSAP) - 1] = $occCounter[$hash];
-                $simpanSAP->execute($paramsSAP);
-                if ($simpanSAP->rowCount() > 0) {
-                    $jumlahBaru++;
-                    $inserted = true;
-                    break;
-                }
-            }
-            if (!$inserted) {
-                $jumlahDuplikat++;
-            }
+            $jumlahDuplikat++;
         }
     }
 
