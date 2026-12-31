@@ -218,7 +218,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $password     = (string) ($_POST['password'] ?? '');
             $roleInput    = strtolower(trim((string) ($_POST['role'] ?? 'kasbun')));
 
-            if ($roleInput === 'admin' && $isSuperScope) {
+            if (!$isSuperScope && $roleInput !== 'kasbun') {
+                throw new RuntimeException('Hanya Super Admin yang dapat membuat akun Kawil atau Admin.');
+            }
+
+            if ($roleInput === 'superuser' && $isSuperScope) {
+                $role = 'superuser';
+            } elseif ($roleInput === 'admin' && $isSuperScope) {
                 $role = 'admin';
             } elseif ($roleInput === 'kawil') {
                 $role = 'kawil';
@@ -228,7 +234,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $jabatan = $jabatanInput !== ''
                 ? $jabatanInput
-                : ($role === 'admin' ? 'Administrator Sistem' : ($role === 'kawil' ? "Kawil — {$wilayahFinal}" : "Kasbun — {$wilayahFinal}"));
+                : (in_array($role, ['admin', 'superuser'], true) ? 'Super Admin' : ($role === 'kawil' ? "Kawil — {$wilayahFinal}" : "Kasbun — {$wilayahFinal}"));
 
             if ($username === '' || $namaLengkap === '' || strlen($password) < 4) {
                 throw new RuntimeException('Username, Nama Lengkap, dan Password (minimal 4 karakter) wajib diisi.');
@@ -326,7 +332,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $roleFinal = (string) ($oldUser['role'] ?? 'kasbun');
-            if ($isSuperScope && in_array($roleBaruRaw, ['admin', 'kawil', 'kasbun'], true)) {
+            if ($isSuperScope && in_array($roleBaruRaw, ['superuser', 'admin', 'kawil', 'kasbun'], true)) {
                 $roleFinal = $roleBaruRaw;
             }
 
@@ -997,7 +1003,7 @@ renderGgfHeader(
         </button>
         <div class="mu-collapse-body">
             <p style="margin:0 0 12px;font-size:12.5px;color:var(--ggf-muted);">
-                Buat akun Kasbun, Kawil,<?= $isSuperScope ? ' atau Admin' : '' ?> &amp; tentukan wilayahnya sebelum mengatur lokasi.
+                <?php if ($isSuperScope): ?>Buat akun Super Admin, Admin, Kawil, atau Kasbun dan tentukan wilayahnya.<?php else: ?>Buat akun Kasbun untuk wilayah Anda. Hanya Super Admin yang dapat membuat akun Kawil.<?php endif; ?>
             </p>
             <form method="post">
                 <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
@@ -1032,9 +1038,10 @@ renderGgfHeader(
                         <label>Role Akses</label>
                         <select name="role">
                             <option value="kasbun" selected>Kasbun (Akses Terbatas Sesuai Lokasi)</option>
-                            <option value="kawil">Kawil (Akses Penuh Semua Lokasi)</option>
                             <?php if ($isSuperScope): ?>
+                                <option value="kawil">Kawil (Akses Wilayah yang Dipilih)</option>
                                 <option value="admin">Admin (Kelola User &amp; Akses Sistem)</option>
+                                <option value="superuser">Super Admin (Kelola Semua Wilayah &amp; Akun)</option>
                             <?php endif; ?>
                         </select>
                     </div>
@@ -1341,7 +1348,7 @@ function bukaModalEdit(data) {
     const roleEl = document.getElementById('edit_role');
     if (roleEl) {
         const r = (data.role || 'kasbun').toLowerCase();
-        roleEl.value = ['admin', 'kawil', 'kasbun'].includes(r) ? r : 'kasbun';
+        roleEl.value = ['superuser', 'admin', 'kawil', 'kasbun'].includes(r) ? r : 'kasbun';
     }
     document.getElementById('edit_is_active').checked = (data.is_active === 1);
     document.getElementById('modalEditUser').classList.add('open');
