@@ -85,10 +85,30 @@ function adaKolomWilayahActivities(PDO $pdo): bool {
 }
 
 function scopeWilayahDashboard(PDO $pdo, string $alias = 'a', string $prefix = 'scope_w'): array {
-    if (function_exists('buildScopeWilayahWhere') && adaKolomWilayahActivities($pdo)) {
-        return buildScopeWilayahWhere($pdo, $alias, $prefix);
+    if (function_exists('buildScopeWilayahWhere')) {
+        $res = buildScopeWilayahWhere($pdo, $alias, $prefix);
+        if (!array_key_exists('wilayah_id', $res)) {
+            $u = $_SESSION['user_login'] ?? [];
+            $res['wilayah_id'] = is_array($u) ? (int) ($u['wilayah_id'] ?? 0) : 0;
+        }
+        return $res;
     }
-    return ['sql' => '1 = 1', 'params' => [], 'wilayah_id' => 2];
+
+    $u = $_SESSION['user_login'] ?? [];
+    $uid = is_array($u) ? (int) ($u['id'] ?? $u['user_id'] ?? 0) : 0;
+    $wilId = is_array($u) ? (int) ($u['wilayah_id'] ?? 0) : 0;
+
+    if (adaKolomWilayahActivities($pdo) && $wilId > 0) {
+        $col = ($alias !== '' ? $alias . '.' : '') . 'wilayah_id';
+        $ph = ':' . $prefix . '_wil';
+        return ['sql' => "{$col} = {$ph}", 'params' => [$ph => $wilId], 'wilayah_id' => $wilId];
+    }
+    if ($uid > 0) {
+        $col = ($alias !== '' ? $alias . '.' : '') . 'user_id';
+        $ph = ':' . $prefix . '_uid';
+        return ['sql' => "{$col} = {$ph}", 'params' => [$ph => $uid], 'wilayah_id' => $wilId];
+    }
+    return ['sql' => '1 = 0', 'params' => [], 'wilayah_id' => 0];
 }
 
 $colTgl = deteksiKolomTanggal($pdo);

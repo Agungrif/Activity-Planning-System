@@ -5,6 +5,11 @@ if (session_status() === PHP_SESSION_NONE) {
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/includes/layout.php';
 
+$scopePathLA = __DIR__ . '/includes/scope_wilayah.php';
+if (is_file($scopePathLA)) {
+    require_once $scopePathLA;
+}
+
 function h($value): string {
     return htmlspecialchars((string) ($value ?? ''), ENT_QUOTES, 'UTF-8');
 }
@@ -29,8 +34,48 @@ function laTableExists(PDO $pdo, string $table): bool {
     return (int) $stmt->fetchColumn() > 0;
 }
 
+function laHasColumn(PDO $pdo, string $table, string $column): bool {
+    static $cache = [];
+    $key = $table . '.' . $column;
+    if (array_key_exists($key, $cache)) {
+        return $cache[$key];
+    }
+    try {
+        $cols = $pdo->query("SHOW COLUMNS FROM `{$table}`")->fetchAll(PDO::FETCH_COLUMN);
+        $cache[$key] = in_array($column, $cols, true);
+    } catch (Throwable $e) {
+        $cache[$key] = false;
+    }
+    return $cache[$key];
+}
+
 function normLokasiLA(string $lok): string {
     return strtoupper(preg_replace('/\s+/', ' ', trim($lok)) ?? '');
+}
+
+function laScopeWhere(PDO $pdo, string $alias = 'a', string $prefix = 'la_w'): array {
+    $userLogin = $_SESSION['user_login'] ?? [];
+    $adaWilCol = laHasColumn($pdo, 'activities', 'wilayah_id');
+
+    if (function_exists('buildScopeWilayahWhere')) {
+        $res = buildScopeWilayahWhere($pdo, $alias, $prefix);
+        if (!array_key_exists('wilayah_id', $res)) {
+            $res['wilayah_id'] = is_array($userLogin) ? (int) ($userLogin['wilayah_id'] ?? 0) : 0;
+        }
+        return $res;
+    }
+
+    $uid   = is_array($userLogin) ? (int) ($userLogin['id'] ?? $userLogin['user_id'] ?? 0) : 0;
+    $wilId = is_array($userLogin) ? (int) ($userLogin['wilayah_id'] ?? 0) : 0;
+    if ($adaWilCol && $wilId > 0) {
+        $ph = ':' . $prefix . '_wil';
+        return ['sql' => "{$alias}.wilayah_id = {$ph}", 'params' => [$ph => $wilId], 'wilayah_id' => $wilId];
+    }
+    if ($uid > 0) {
+        $ph = ':' . $prefix . '_uid';
+        return ['sql' => "{$alias}.user_id = {$ph}", 'params' => [$ph => $uid], 'wilayah_id' => $wilId];
+    }
+    return ['sql' => '1 = 0', 'params' => [], 'wilayah_id' => 0];
 }
 
 function ambilKonteksAksesLokasi(PDO $pdo): array {
@@ -101,22 +146,42 @@ function ambilKonteksAksesLokasi(PDO $pdo): array {
     ];
 }
 
-function ambilDaftarKasbunLA(PDO $pdo): array {
+function ambilDaftarKasbunLA(PDO $pdo, int $wilayahAktifId = 0): array {
     $hasKasbun = laTableExists($pdo, 'kasbun');
     $hasUsers  = laTableExists($pdo, 'users');
+    $hasWilUsers   = $hasUsers && laHasColumn($pdo, 'users', 'wilayah_id');
+    $hasWilKasbun  = $hasKasbun && laHasColumn($pdo, 'kasbun', 'wilayah_id');
     $map = [];
 
     if ($hasKasbun) {
         $usersById = [];
         $usersByUsername = [];
         if ($hasUsers) {
-            foreach ($pdo->query("SELECT id, username, nama_lengkap, role FROM users")->fetchAll(PDO::FETCH_ASSOC) as $ur) {
+            $sqlU = "SELECT id, username, nama_lengkap, role FROM users";
+            $paramU = [];
+            if ($wilayahAktifId > 0 && $hasWilUsers) {
+                $sqlU .= " WHERE wilayah_id = ?";
+                $paramU[] = $wilayahAktifId;
+            }
+            $stmtUAll = $pdo->prepare($sqlU);
+            $stmtUAll->execute($paramU);
+            foreach ($stmtUAll->fetchAll(PDO::FETCH_ASSOC) as $ur) {
                 $usersById[(int) $ur['id']] = $ur;
                 $usersByUsername[strtolower(trim((string) $ur['username']))] = $ur;
             }
         }
 
-        foreach ($pdo->query("SELECT id, kode_kasbun, nama_kasbun, user_id FROM kasbun ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC) as $rk) {
+        $sqlK = "SELECT id, kode_kasbun, nama_kasbun, user_id FROM kasbun";
+        $paramK = [];
+        if ($wilayahAktifId > 0 && $hasWilKasbun) {
+            $sqlK .= " WHERE wilayah_id = ?";
+            $paramK[] = $wilayahAktifId;
+        }
+        $sqlK .= " ORDER BY id ASC";
+        $stmtK = $pdo->prepare($sqlK);
+        $stmtK->execute($paramK);
+
+        foreach ($stmtK->fetchAll(PDO::FETCH_ASSOC) as $rk) {
             $kid  = (int) $rk['id'];
             $uid  = (int) ($rk['user_id'] ?? 0);
             $kode = strtoupper(trim((string) ($rk['kode_kasbun'] ?? '')));
@@ -143,7 +208,16 @@ function ambilDaftarKasbunLA(PDO $pdo): array {
     }
 
     if ($hasUsers) {
-        $stmtUK = $pdo->query("SELECT id, username, nama_lengkap FROM users WHERE LOWER(TRIM(role)) = 'kasbun' ORDER BY id ASC");
+        $sqlUK = "SELECT id, username, nama_lengkap FROM users WHERE LOWER(TRIM(role)) = 'kasbun'";
+        $paramUK = [];
+        if ($wilayahAktifId > 0 && $hasWilUsers) {
+            $sqlUK .= " AND wilayah_id = ?";
+            $paramUK[] = $wilayahAktifId;
+        }
+        $sqlUK .= " ORDER BY id ASC";
+        $stmtUK = $pdo->prepare($sqlUK);
+        $stmtUK->execute($paramUK);
+
         foreach ($stmtUK->fetchAll(PDO::FETCH_ASSOC) as $ur) {
             $uid = (int) $ur['id'];
             $ada = false;
@@ -285,8 +359,11 @@ $colUom       = in_array('resource_uom', $kolomSap, true)
         ? 'sr.resource_bahan_alat_uom'
         : (in_array('uom', $kolomSap, true) ? 'sr.uom' : 'NULL'));
 
+$scopeLA = laScopeWhere($pdo, 'a', 'la_main');
+$wilayahAktifIdLA = (int) ($scopeLA['wilayah_id'] ?? 0);
+
 $aksesLokasi = ambilKonteksAksesLokasi($pdo);
-$daftarKasbun = !$aksesLokasi['is_kasbun'] ? ambilDaftarKasbunLA($pdo) : [];
+$daftarKasbun = !$aksesLokasi['is_kasbun'] ? ambilDaftarKasbunLA($pdo, $wilayahAktifIdLA) : [];
 $selectedKasbun = trim((string) ($_GET['kasbun'] ?? ''));
 $namaKasbunTerpilih = '';
 $lokasiKasbunFilter = (!$aksesLokasi['is_kasbun'] && $selectedKasbun !== '')
@@ -307,11 +384,12 @@ if (isset($_GET['ajax_detail_lokasi'])) {
         exit;
     }
 
-    $where  = ["TRIM(a.deskripsi) = :aktivitas", "TRIM(a.lokasi) = :lokasi"];
-    $params = [
+    $scopeAjax = laScopeWhere($pdo, 'a', 'la_ajax');
+    $where  = [$scopeAjax['sql'], "TRIM(a.deskripsi) = :aktivitas", "TRIM(a.lokasi) = :lokasi"];
+    $params = array_merge($scopeAjax['params'], [
         'aktivitas' => $aktivitas,
         'lokasi'    => $lokasi,
-    ];
+    ]);
 
     if ($wilayah !== '') {
         $where[] = "TRIM(a.wilayah) = :wilayah";
@@ -368,28 +446,37 @@ if (isset($_GET['ajax_detail_lokasi'])) {
     exit;
 }
 
-// Ambil daftar pilihan dropdown
-$daftarAktivitas = $pdo->query("
-    SELECT DISTINCT TRIM(deskripsi) AS deskripsi
-    FROM activities
-    WHERE deskripsi IS NOT NULL AND TRIM(deskripsi) <> ''
+// Ambil daftar pilihan dropdown sesuai scope wilayah aktif
+$stAkt = $pdo->prepare("
+    SELECT DISTINCT TRIM(a.deskripsi) AS deskripsi
+    FROM activities a
+    WHERE " . $scopeLA['sql'] . "
+      AND a.deskripsi IS NOT NULL AND TRIM(a.deskripsi) <> ''
     ORDER BY deskripsi ASC
-")->fetchAll(PDO::FETCH_COLUMN);
+");
+$stAkt->execute($scopeLA['params']);
+$daftarAktivitas = $stAkt->fetchAll(PDO::FETCH_COLUMN);
 
-$daftarWilayah = $pdo->query("
-    SELECT DISTINCT TRIM(wilayah) AS wilayah
-    FROM activities
-    WHERE wilayah IS NOT NULL AND TRIM(wilayah) <> ''
+$stWil = $pdo->prepare("
+    SELECT DISTINCT TRIM(a.wilayah) AS wilayah
+    FROM activities a
+    WHERE " . $scopeLA['sql'] . "
+      AND a.wilayah IS NOT NULL AND TRIM(a.wilayah) <> ''
     ORDER BY wilayah ASC
-")->fetchAll(PDO::FETCH_COLUMN);
+");
+$stWil->execute($scopeLA['params']);
+$daftarWilayah = $stWil->fetchAll(PDO::FETCH_COLUMN);
 
-$daftarBulan = $pdo->query("
+$stBln = $pdo->prepare("
     SELECT DISTINCT DATE_FORMAT($colTglSap, '%Y-%m') AS ym
     FROM activities a
     LEFT JOIN sap_records sr ON sr.activity_id = a.id
-    WHERE $colTglSap IS NOT NULL AND TRIM(CAST($colTglSap AS CHAR)) <> '' AND TRIM(CAST($colTglSap AS CHAR)) NOT LIKE '0000-00-00%'
+    WHERE " . $scopeLA['sql'] . "
+      AND $colTglSap IS NOT NULL AND TRIM(CAST($colTglSap AS CHAR)) <> '' AND TRIM(CAST($colTglSap AS CHAR)) NOT LIKE '0000-00-00%'
     ORDER BY ym DESC
-")->fetchAll(PDO::FETCH_COLUMN);
+");
+$stBln->execute($scopeLA['params']);
+$daftarBulan = $stBln->fetchAll(PDO::FETCH_COLUMN);
 
 function formatBulanID(string $ym): string {
     $map = [
@@ -416,8 +503,8 @@ $orderBySql = match ($selectedUrut) {
 
 $hasilLokasi = [];
 if ($selectedAktivitas !== '') {
-    $where  = ["TRIM(a.deskripsi) = :aktivitas", "a.lokasi IS NOT NULL", "TRIM(a.lokasi) <> ''"];
-    $params = ['aktivitas' => $selectedAktivitas];
+    $where  = [$scopeLA['sql'], "TRIM(a.deskripsi) = :aktivitas", "a.lokasi IS NOT NULL", "TRIM(a.lokasi) <> ''"];
+    $params = array_merge($scopeLA['params'], ['aktivitas' => $selectedAktivitas]);
 
     if ($selectedWilayah !== '') {
         $where[] = "TRIM(a.wilayah) = :wilayah";

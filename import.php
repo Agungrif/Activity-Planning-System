@@ -1,6 +1,12 @@
 <?php
+session_start();
 require_once __DIR__ . '/config/database.php';
 require_once __DIR__ . '/includes/layout.php';
+
+if (!isset($_SESSION['user_login']) || !is_array($_SESSION['user_login'])) {
+    header('Location: login.php');
+    exit;
+}
 
 if (!function_exists('h')) {
     function h($value): string {
@@ -8,12 +14,47 @@ if (!function_exists('h')) {
     }
 }
 
-$stmt = $pdo->query("
-    SELECT id, nama_file, tanggal_impor, jumlah_baris, status, catatan
-    FROM import_batches
-    ORDER BY id DESC
-    LIMIT 20
-");
+if (empty($_SESSION['csrf_import'])) {
+    $_SESSION['csrf_import'] = bin2hex(random_bytes(32));
+}
+$csrfImport = $_SESSION['csrf_import'];
+
+$userLogin = $_SESSION['user_login'];
+$roleUser  = strtolower(trim((string) ($userLogin['role'] ?? '')));
+$wilayahId = (isset($userLogin['wilayah_id']) && is_numeric($userLogin['wilayah_id']))
+    ? (int) $userLogin['wilayah_id']
+    : 0;
+
+if ($wilayahId < 1 || $wilayahId > 7) {
+    $wilayahId = 2;
+}
+
+// Cek apakah kolom wilayah_id tersedia pada tabel import_batches
+$hasBatchWilayah = false;
+try {
+    $chkCol = $pdo->query("SHOW COLUMNS FROM import_batches LIKE 'wilayah_id'");
+    $hasBatchWilayah = (bool) $chkCol->fetch();
+} catch (Throwable $e) {
+    $hasBatchWilayah = false;
+}
+
+if ($hasBatchWilayah) {
+    $stmt = $pdo->prepare("
+        SELECT id, nama_file, tanggal_impor, jumlah_baris, status, catatan
+        FROM import_batches
+        WHERE wilayah_id = :wid
+        ORDER BY id DESC
+        LIMIT 20
+    ");
+    $stmt->execute(['wid' => $wilayahId]);
+} else {
+    $stmt = $pdo->query("
+        SELECT id, nama_file, tanggal_impor, jumlah_baris, status, catatan
+        FROM import_batches
+        ORDER BY id DESC
+        LIMIT 20
+    ");
+}
 $batches = $stmt->fetchAll();
 
 $status = $_GET['status'] ?? '';
@@ -21,7 +62,7 @@ $pesan  = $_GET['pesan'] ?? '';
 
 renderGgfHeader(
     'Impor Excel SAP',
-    'Estate Plantation Group 1 · GREAT GIANT FOODS — Riwayat dan validasi data sumber',
+    'Estate Plantation Group 1 · GREAT GIANT FOODS — Wilayah ' . $wilayahId . ' · Riwayat dan validasi data sumber',
     'import'
 );
 ?>
@@ -81,13 +122,33 @@ renderGgfHeader(
     border: 1px solid var(--ggf-line);
     border-radius: 16px;
     width: 100%;
+    max-width: 100%;
     background: #fff;
 }
 table.imp-table {
     width: 100%;
+    min-width: 780px;
     border-collapse: separate;
     border-spacing: 0;
     font-size: 13px;
+}
+table.imp-table td:nth-child(5),
+table.imp-table th:nth-child(5) {
+    max-width: 360px;
+    white-space: normal;
+    word-break: break-word;
+}
+table.imp-table th:last-child,
+table.imp-table td:last-child {
+    position: sticky;
+    right: 0;
+    z-index: 15;
+    background: #fff;
+    box-shadow: -4px 0 8px rgba(0, 0, 0, 0.05);
+}
+table.imp-table thead th:last-child {
+    z-index: 25;
+    background: var(--ggf-green-soft);
 }
 table.imp-table th {
     position: sticky;
@@ -305,6 +366,20 @@ body.dark-mode table.imp-table td {
     color: #e8f1eb;
     border-bottom-color: #233c2b;
 }
+:root[data-theme="dark"] table.imp-table thead th:last-child,
+body[data-theme="dark"] table.imp-table thead th:last-child,
+html.dark table.imp-table thead th:last-child,
+body.dark table.imp-table thead th:last-child,
+body.dark-mode table.imp-table thead th:last-child {
+    background: #183020;
+}
+:root[data-theme="dark"] table.imp-table tbody td:last-child,
+body[data-theme="dark"] table.imp-table tbody td:last-child,
+html.dark table.imp-table tbody td:last-child,
+body.dark table.imp-table tbody td:last-child,
+body.dark-mode table.imp-table tbody td:last-child {
+    background: #122117;
+}
 :root[data-theme="dark"] table.imp-table tbody tr:hover td,
 body[data-theme="dark"] table.imp-table tbody tr:hover td,
 html.dark table.imp-table tbody tr:hover td,
@@ -391,7 +466,7 @@ body.dark-mode .imp-modal-icon {
 <?php endif; ?>
 
 <section class="ggf-card">
-    <h2 class="imp-card-title">Unggah file SAP</h2>
+    <h2 class="imp-card-title">Unggah file SAP (Wilayah <?= h($wilayahId) ?>)</h2>
     <p class="imp-desc">Format yang didukung: XLSX, XLS, CSV. File harus memiliki 18 kolom SAP pada baris pertama.</p>
 
     <form
@@ -399,6 +474,8 @@ body.dark-mode .imp-modal-icon {
         method="post"
         enctype="multipart/form-data"
     >
+        <input type="hidden" name="csrf_token" value="<?= h($csrfImport) ?>">
+        <input type="hidden" name="wilayah_id" value="<?= (int) $wilayahId ?>">
         <label for="file_excel" style="display:block;font-size:13px;font-weight:700;">Pilih file Excel</label>
         <input
             class="imp-file-input"
@@ -409,14 +486,14 @@ body.dark-mode .imp-modal-icon {
             required
         >
         <p class="imp-muted">
-            Baris data yang identik dengan impor sebelumnya akan dilewati otomatis agar tidak terjadi data ganda.
+            Data yang diimpor akan tersimpan ke scope <strong>Wilayah <?= h($wilayahId) ?></strong> (role: <?= h($roleUser ?: 'user') ?>). Baris identik pada wilayah yang sama akan dilewati otomatis.
         </p>
         <button type="submit" class="ggf-btn ggf-btn-primary">Validasi dan Impor</button>
     </form>
 </section>
 
 <section class="ggf-card">
-    <h2 class="imp-card-title" style="margin-bottom:14px;">Riwayat impor</h2>
+    <h2 class="imp-card-title" style="margin-bottom:14px;">Riwayat impor — Wilayah <?= h($wilayahId) ?></h2>
     <div class="imp-table-wrap">
         <table class="imp-table">
             <thead>
@@ -431,7 +508,7 @@ body.dark-mode .imp-modal-icon {
             </thead>
             <tbody>
             <?php if (!$batches): ?>
-                <tr><td colspan="6" class="imp-empty">Belum ada riwayat impor.</td></tr>
+                <tr><td colspan="6" class="imp-empty">Belum ada riwayat impor untuk Wilayah <?= h($wilayahId) ?>.</td></tr>
             <?php else: ?>
                 <?php foreach ($batches as $batch): ?>
                     <?php
@@ -456,7 +533,9 @@ body.dark-mode .imp-modal-icon {
                                 class="form-hapus-batch"
                                 data-nama="<?= h($batch['nama_file']) ?>"
                             >
+                                <input type="hidden" name="csrf_token" value="<?= h($csrfImport) ?>">
                                 <input type="hidden" name="batch_id" value="<?= (int) $batch['id'] ?>">
+                                <input type="hidden" name="wilayah_id" value="<?= (int) $wilayahId ?>">
                                 <button type="submit" class="imp-btn-del">Hapus</button>
                             </form>
                         </td>

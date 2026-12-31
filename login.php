@@ -8,11 +8,25 @@ if (isset($_GET['bg-art'])) {
     exit;
 }
 
-session_start();
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}
 require_once __DIR__ . '/config/database.php';
 
-if (isset($_SESSION['user_login'])) {
-    header('Location: index.php');
+function ggfResolveLoginTarget(array $userSession): string {
+    $role = strtolower(trim((string) ($userSession['role'] ?? $userSession['jabatan'] ?? '')));
+    if (
+        in_array($role, ['admin', 'administrator', 'superuser', 'super_user', 'super admin'], true)
+        || str_contains($role, 'superuser')
+        || str_contains($role, 'administrator')
+    ) {
+        return 'manajemen_user.php';
+    }
+    return 'index.php';
+}
+
+if (isset($_SESSION['user_login']) && is_array($_SESSION['user_login'])) {
+    header('Location: ' . ggfResolveLoginTarget($_SESSION['user_login']));
     exit;
 }
 
@@ -20,12 +34,13 @@ if (isset($_SESSION['user_login'])) {
 $pdo->exec("
     CREATE TABLE IF NOT EXISTS users (
         id INT AUTO_INCREMENT PRIMARY KEY,
-        username VARCHAR(50) NOT NULL UNIQUE,
+        username VARCHAR(100) NOT NULL UNIQUE,
         password VARCHAR(255) NOT NULL,
         nama_lengkap VARCHAR(100) NOT NULL,
         jabatan VARCHAR(100) DEFAULT 'Staff Estate PG 1',
         role VARCHAR(50) DEFAULT '',
         wilayah_id TINYINT UNSIGNED NULL DEFAULT NULL,
+        is_active TINYINT(1) NOT NULL DEFAULT 1,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
 ");
@@ -33,7 +48,7 @@ $pdo->exec("
 // Jika tabel users masih 0 baris, buat 1 akun admin awal di database (tidak ditampilkan di layar)
 $jumlahUser = (int) $pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
 if ($jumlahUser === 0) {
-    $stmtInit = $pdo->prepare("INSERT INTO users (username, password, nama_lengkap, jabatan, role, wilayah_id) VALUES (?, ?, ?, ?, ?, ?)");
+    $stmtInit = $pdo->prepare("INSERT INTO users (username, password, nama_lengkap, jabatan, role, wilayah_id, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)");
     $stmtInit->execute([
         'agung',
         password_hash('ggf2026', PASSWORD_DEFAULT),
@@ -47,33 +62,49 @@ if ($jumlahUser === 0) {
 $error = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $username = trim($_POST['username'] ?? '');
+    $username = trim((string) ($_POST['username'] ?? ''));
     $password = (string) ($_POST['password'] ?? '');
 
     if ($username === '' || $password === '') {
         $error = 'Username dan password wajib diisi.';
     } else {
-        $stmt = $pdo->prepare("SELECT * FROM users WHERE username = :u LIMIT 1");
+        $stmt = $pdo->prepare("SELECT * FROM users WHERE LOWER(TRIM(username)) = LOWER(:u) LIMIT 1");
         $stmt->execute(['u' => $username]);
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
+        $aktifOk = true;
+        if ($user && array_key_exists('is_active', $user) && $user['is_active'] !== null) {
+            $aktifOk = ((int) $user['is_active'] === 1);
+        }
+
         // Mendukung password_hash() maupun plain text jika input manual lewat phpMyAdmin
         $passwordCocok = false;
-        if ($user) {
-            if (password_verify($password, $user['password']) || hash_equals((string)$user['password'], $password)) {
+        if ($user && $aktifOk) {
+            $storedPass = (string) ($user['password'] ?? '');
+            if (
+                ($storedPass !== '' && password_verify($password, $storedPass))
+                || ($storedPass !== '' && hash_equals($storedPass, $password))
+            ) {
                 $passwordCocok = true;
             }
         }
 
         if ($passwordCocok) {
-            $stmtLok = $pdo->prepare("
-                SELECT lokasi
-                FROM user_lokasi
-                WHERE user_id = :uid
-                ORDER BY lokasi ASC
-            ");
-            $stmtLok->execute(['uid' => (int) $user['id']]);
-            $daftarLokasiUser = $stmtLok->fetchAll(PDO::FETCH_COLUMN);
+            session_regenerate_id(true);
+
+            $daftarLokasiUser = [];
+            try {
+                $stmtLok = $pdo->prepare("
+                    SELECT lokasi
+                    FROM user_lokasi
+                    WHERE user_id = :uid
+                    ORDER BY lokasi ASC
+                ");
+                $stmtLok->execute(['uid' => (int) $user['id']]);
+                $daftarLokasiUser = $stmtLok->fetchAll(PDO::FETCH_COLUMN);
+            } catch (Throwable $e) {
+                $daftarLokasiUser = [];
+            }
 
             $wilayahId = (isset($user['wilayah_id']) && is_numeric($user['wilayah_id']))
                 ? (int) $user['wilayah_id']
@@ -82,17 +113,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $wilayahId = 2;
             }
 
+            $roleLogin = strtolower(trim((string) ($user['role'] ?? '')));
+
             unset($_SESSION['aktif_wilayah_id']);
             $_SESSION['user_login'] = [
                 'id'               => (int) $user['id'],
                 'username'         => $user['username'],
                 'nama'             => $user['nama_lengkap'],
-                'jabatan'          => $user['jabatan'] ?: 'Estate PG 1 — Wilayah 2',
-                'role'             => $user['role'] ?? '',
+                'jabatan'          => $user['jabatan'] ?: ('Estate PG 1 — Wilayah ' . $wilayahId),
+                'role'             => $roleLogin,
                 'wilayah_id'       => $wilayahId,
                 'lokasi_diizinkan' => $daftarLokasiUser,
             ];
-            header('Location: index.php');
+            header('Location: ' . ggfResolveLoginTarget($_SESSION['user_login']));
             exit;
         } else {
             $error = 'Username atau password salah. Silakan periksa kembali.';
@@ -348,7 +381,6 @@ $bgSrc = resolveLoginBgSrc();
             background: #132214;
         }
 
-        /* Background kebun nanas full bersih tanpa efek abu-abu */
         .bg-layer {
             position: fixed;
             inset: 0;
@@ -373,7 +405,6 @@ $bgSrc = resolveLoginBgSrc();
             z-index: 1;
         }
 
-        /* Header melayang transparan */
         .portal-header {
             padding: calc(18px + var(--safe-top)) max(28px, var(--safe-right)) 12px max(28px, var(--safe-left));
             display: flex;
@@ -411,15 +442,6 @@ $bgSrc = resolveLoginBgSrc();
             font-weight: 800;
             letter-spacing: -0.02em;
             line-height: 1.25;
-        }
-
-        .tag-pg {
-            background: rgba(245, 184, 0, 0.92);
-            color: #162419;
-            padding: 1px 9px;
-            border-radius: 999px;
-            font-size: 11px;
-            font-weight: 800;
         }
 
         .header-titles span.sub {
@@ -485,7 +507,6 @@ $bgSrc = resolveLoginBgSrc();
             flex-shrink: 0;
         }
 
-        /* Layout utama */
         .main-center {
             flex: 1;
             width: 100%;
@@ -546,7 +567,6 @@ $bgSrc = resolveLoginBgSrc();
             text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
         }
 
-        /* Kartu login kaca bening */
         .login-card {
             width: 100%;
             max-width: 430px;
@@ -697,7 +717,6 @@ $bgSrc = resolveLoginBgSrc();
             color: var(--ggf-muted);
         }
 
-        /* 4 kartu fitur transparan */
         .features {
             display: grid;
             grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -739,7 +758,6 @@ $bgSrc = resolveLoginBgSrc();
             color: var(--ggf-muted);
         }
 
-        /* Footer transparan */
         .login-footer {
             padding: 12px max(28px, var(--safe-right)) calc(14px + var(--safe-bottom)) max(28px, var(--safe-left));
             display: flex;
@@ -751,7 +769,6 @@ $bgSrc = resolveLoginBgSrc();
             text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
         }
 
-        /* Splash transisi logo GGF setelah klik Masuk */
         .ggf-login-splash {
             position: fixed;
             inset: 0;

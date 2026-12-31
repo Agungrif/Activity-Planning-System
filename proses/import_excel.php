@@ -1,4 +1,8 @@
 <?php
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
 require dirname(__DIR__) . '/config/database.php';
 require dirname(__DIR__) . '/vendor/autoload.php';
 
@@ -125,6 +129,11 @@ function desimalKanonik(?string $nilai): string
     return rtrim(rtrim($angka, '0'), '.') ?: '0';
 }
 
+if (!isset($_SESSION['user_login']) || !is_array($_SESSION['user_login'])) {
+    header('Location: ../login.php');
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     kembali('gagal', 'Metode permintaan tidak valid.');
 }
@@ -149,10 +158,18 @@ if (!in_array($ekstensi, ['xlsx', 'xls', 'csv'], true)) {
     kembali('gagal', 'Format file harus XLSX, XLS, atau CSV.');
 }
 
-$wilayahId = function_exists('resolveWilayahAktifId') ? resolveWilayahAktifId($pdo) : 2;
+$sessionWilayah = $_SESSION['user_login']['wilayah_id'] ?? null;
+if (is_numeric($sessionWilayah) && (int) $sessionWilayah >= 1 && (int) $sessionWilayah <= 7) {
+    $wilayahId = (int) $sessionWilayah;
+} elseif (function_exists('resolveWilayahAktifId')) {
+    $wilayahId = (int) resolveWilayahAktifId($pdo);
+} else {
+    $wilayahId = 2;
+}
 if ($wilayahId < 1 || $wilayahId > 7) {
     $wilayahId = 2;
 }
+
 $infoWilayah = function_exists('ambilInfoWilayah') ? ambilInfoWilayah($pdo, $wilayahId) : null;
 $kodeWilayahTarget = $infoWilayah['kode'] ?? ('AW' . str_pad((string) $wilayahId, 2, '0', STR_PAD_LEFT));
 
@@ -379,7 +396,7 @@ try {
     $tanggalAwal = $tanggalValid ? min($tanggalValid) : null;
     $tanggalAkhir = $tanggalValid ? max($tanggalValid) : null;
 
-    // Ambil rekap hash dari batch/file sebelumnya (cross-file, per wilayah) secara berchunk
+    // Ambil rekap hash dari batch/file sebelumnya secara berchunk
     $dbHashStats = [];
     $uniqueHashes = array_keys($fileHashTotals);
     foreach (array_chunk($uniqueHashes, 500) as $hashChunk) {
@@ -391,11 +408,10 @@ try {
                 COALESCE(MAX(hash_occurrence), 0) AS max_occ
             FROM sap_records
             WHERE import_batch_id <> ?
-              AND wilayah_id = ?
               AND source_hash IN ({$placeholders})
             GROUP BY source_hash
         ");
-        $params = array_merge([$batchId, $wilayahId], $hashChunk);
+        $params = array_merge([$batchId], $hashChunk);
         $stmtStats->execute($params);
 
         while ($rowStat = $stmtStats->fetch(PDO::FETCH_ASSOC)) {
@@ -411,9 +427,9 @@ try {
     $updateBatch = $pdo->prepare("
         UPDATE import_batches
         SET tanggal_awal = ?, tanggal_akhir = ?
-        WHERE id = ?
+        WHERE id = ? AND wilayah_id = ?
     ");
-    $updateBatch->execute([$tanggalAwal, $tanggalAkhir, $batchId]);
+    $updateBatch->execute([$tanggalAwal, $tanggalAkhir, $batchId, $wilayahId]);
 
     $simpanAktivitas = $pdo->prepare("
         INSERT INTO activities
@@ -422,7 +438,7 @@ try {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
             id = LAST_INSERT_ID(id),
-            wilayah_id = COALESCE(wilayah_id, VALUES(wilayah_id)),
+            wilayah_id = VALUES(wilayah_id),
             status_tanaman = VALUES(status_tanaman),
             deskripsi = VALUES(deskripsi),
             tanggal_realisasi = CASE
@@ -436,7 +452,7 @@ try {
     ");
 
     $simpanSAP = $pdo->prepare("
-        INSERT INTO sap_records (
+        INSERT IGNORE INTO sap_records (
             activity_id, import_batch_id, wilayah_id, nomor_baris,
             kode_bahan, tanggal_realisasi, luas_aktif, luas_hasil,
             grp_lvl_03, grp_lvl_04, deskripsi_bahan, hasil_efektif,
@@ -453,20 +469,11 @@ try {
 
     $jumlahBaru = 0;
     $jumlahDuplikat = 0;
-    $seenInFile = [];
     $occCounter = [];
 
     foreach ($data as $record) {
         $hash = $record['_hash'];
-        $seenInFile[$hash] = ($seenInFile[$hash] ?? 0) + 1;
-
         $stat = $dbHashStats[$hash] ?? ['total_db' => 0, 'max_occ' => 0];
-        $existingDbCount = $stat['total_db'];
-
-        if ($seenInFile[$hash] <= $existingDbCount) {
-            $jumlahDuplikat++;
-            continue;
-        }
 
         if (!isset($occCounter[$hash])) {
             $occCounter[$hash] = $stat['max_occ'];
@@ -476,7 +483,7 @@ try {
 
         $activityKey = hash(
             'sha256',
-            $wilayahId . '|' .
+            'W' . $wilayahId . '|' .
             $record['wilayah'] . '|' .
             $record['lokasi'] . '|' .
             $record['kode_aktivitas']
@@ -495,7 +502,7 @@ try {
 
         $activityId = (int) $pdo->lastInsertId();
 
-        $simpanSAP->execute([
+        $paramsSAP = [
             $activityId,
             $batchId,
             $wilayahId,
@@ -521,9 +528,29 @@ try {
             $record['_nomor_baris'],
             $hash,
             $occurrence
-        ]);
+        ];
 
-        $jumlahBaru++;
+        $simpanSAP->execute($paramsSAP);
+
+        if ($simpanSAP->rowCount() > 0) {
+            $jumlahBaru++;
+        } else {
+            // Jika masih bentrok uq_sap_source_occurrence, naikkan occurrence sampai masuk
+            $inserted = false;
+            for ($try = 0; $try < 50; $try++) {
+                $occCounter[$hash]++;
+                $paramsSAP[count($paramsSAP) - 1] = $occCounter[$hash];
+                $simpanSAP->execute($paramsSAP);
+                if ($simpanSAP->rowCount() > 0) {
+                    $jumlahBaru++;
+                    $inserted = true;
+                    break;
+                }
+            }
+            if (!$inserted) {
+                $jumlahDuplikat++;
+            }
+        }
     }
 
     if ($jumlahBaru > 0) {
@@ -541,9 +568,9 @@ try {
     $selesai = $pdo->prepare("
         UPDATE import_batches
         SET jumlah_baris = ?, status = 'berhasil', catatan = ?
-        WHERE id = ?
+        WHERE id = ? AND wilayah_id = ?
     ");
-    $selesai->execute([$jumlahBaru, $catatan, $batchId]);
+    $selesai->execute([$jumlahBaru, $catatan, $batchId, $wilayahId]);
 
     $spreadsheet->disconnectWorksheets();
     unset($spreadsheet);
@@ -565,11 +592,12 @@ try {
             $gagal = $pdo->prepare("
                 UPDATE import_batches
                 SET status = 'gagal', catatan = ?
-                WHERE id = ?
+                WHERE id = ? AND wilayah_id = ?
             ");
             $gagal->execute([
                 mb_substr($e->getMessage(), 0, 5000),
-                $batchId
+                $batchId,
+                $wilayahId
             ]);
         } catch (Throwable $abaikan) {
             error_log('Gagal memperbarui status batch: ' . $abaikan->getMessage());

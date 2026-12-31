@@ -105,15 +105,41 @@ if (isset($_GET['ajax_state'])) {
         'susun'  => (($in['susun'] ?? '1') === '0') ? '0' : '1',
         'tkmode' => (($in['tkmode'] ?? '') === 'luas') ? 'luas' : 'histori',
     ];
-    $ok = fcStateTulis($pdo, 'sim', $bersih, fcPengguna());
+    $kunciSimAjax = 'sim:' . substr(md5(fcScopeKey($pdo)), 0, 20);
+    $ok = fcStateTulis($pdo, $kunciSimAjax, $bersih, fcPengguna());
     if (!$ok) { http_response_code(500); }
     echo json_encode(['ok' => $ok, 'waktu' => date('H:i:s')]);
     exit;
 }
 
 // Filter terakhir: dipulihkan bila halaman dibuka tanpa filter, disimpan saat "Tampilkan Pedoman" ditekan
-$fcKunciFilter = 'filter:' . substr(md5(fcPengguna()), 0, 20);
+function fcScopeKey(PDO $pdo): string {
+    $u = $_SESSION['user_login'] ?? [];
+    $role = is_array($u) ? strtolower(trim((string) ($u['role'] ?? ''))) : '';
+    $wil = is_array($u) ? (int) ($u['wilayah_id'] ?? 0) : 0;
+    if ($wil <= 0 && function_exists('buildScopeWilayahWhere')) {
+        $sc = buildScopeWilayahWhere($pdo, 'a', 'fc_sc');
+        $wil = (int) ($sc['wilayah_id'] ?? 0);
+    }
+    $lok = '';
+    if ($role === 'kasbun' && is_array($u)) {
+        $rawLok = $u['lokasi'] ?? [];
+        $arrLok = is_array($rawLok) ? $rawLok : [$rawLok];
+        $arrLok = array_values(array_filter(array_map(
+            fn($x) => strtoupper(preg_replace('/\s+/', ' ', trim((string) $x)) ?? ''),
+            $arrLok
+        )));
+        sort($arrLok);
+        $lok = implode(',', $arrLok);
+    }
+    return $role . ':' . $wil . ':' . $lok;
+}
+
+$fcScopeKey = fcScopeKey($pdo);
+$fcKunciFilter = 'filter:' . substr(md5(fcPengguna() . '|' . $fcScopeKey), 0, 20);
+$fcKunciSim = 'sim:' . substr(md5($fcScopeKey), 0, 20);
 $fcKunciFilterIsi = ['wilayah', 'kasbun', 'lokasi', 'jenis_aktivitas', 'status_tanaman', 'rentang', 'siklus', 'target_tk_hari'];
+
 if (isset($_GET['reset'])) {
     fcStateHapus($pdo, $fcKunciFilter);
     header('Location: forecast.php');
@@ -122,7 +148,10 @@ if (isset($_GET['reset'])) {
 if (!isset($_GET['export'])) {
     if (empty(array_intersect(array_keys($_GET), $fcKunciFilterIsi))) {
         $tersimpan = fcStateBaca($pdo, $fcKunciFilter);
-        if (!empty($tersimpan['q']) && is_array($tersimpan['q'])) {
+        if (
+            !empty($tersimpan['q']) && is_array($tersimpan['q'])
+            && (($tersimpan['scope'] ?? '') === $fcScopeKey)
+        ) {
             foreach ($tersimpan['q'] as $k => $v) {
                 if (in_array($k, $fcKunciFilterIsi, true) && is_scalar($v)) { $_GET[$k] = (string) $v; }
             }
@@ -130,11 +159,13 @@ if (!isset($_GET['export'])) {
         }
     } elseif (isset($_GET['hitung'])) {
         $q = [];
-        foreach ($fcKunciFilterIsi as $k) { if (array_key_exists($k, $_GET) && is_scalar($_GET[$k])) { $q[$k] = (string) $_GET[$k]; } }
-        fcStateTulis($pdo, $fcKunciFilter, ['q' => $q], fcPengguna());
+        foreach ($fcKunciFilterIsi as $k) {
+            if (array_key_exists($k, $_GET) && is_scalar($_GET[$k])) { $q[$k] = (string) $_GET[$k]; }
+        }
+        fcStateTulis($pdo, $fcKunciFilter, ['q' => $q, 'scope' => $fcScopeKey], fcPengguna());
     }
 }
-$stateSim = fcStateBaca($pdo, 'sim');
+$stateSim = fcStateBaca($pdo, $fcKunciSim);
 
 const TOLERANSI_JEDA_HARI   = 3;
 const BATAS_TERLAMBAT_HARI  = 180;
@@ -203,23 +234,82 @@ function fcTableExists(PDO $pdo, string $table): bool {
     return (int) $stmt->fetchColumn() > 0;
 }
 
+function fcHasColumn(PDO $pdo, string $table, string $column): bool {
+    static $cache = [];
+    $key = $table . '.' . $column;
+    if (array_key_exists($key, $cache)) {
+        return $cache[$key];
+    }
+    try {
+        $cols = $pdo->query("SHOW COLUMNS FROM `{$table}`")->fetchAll(PDO::FETCH_COLUMN);
+        $cache[$key] = in_array($column, $cols, true);
+    } catch (Throwable $e) {
+        $cache[$key] = false;
+    }
+    return $cache[$key];
+}
+
+function fcScopeWhere(PDO $pdo, string $alias = 'a', string $prefix = 'fc_w'): array {
+    $userLogin = $_SESSION['user_login'] ?? [];
+    $adaWilCol = fcHasColumn($pdo, 'activities', 'wilayah_id');
+
+    if (function_exists('buildScopeWilayahWhere')) {
+        $res = buildScopeWilayahWhere($pdo, $alias, $prefix);
+        if (!array_key_exists('wilayah_id', $res)) {
+            $res['wilayah_id'] = is_array($userLogin) ? (int) ($userLogin['wilayah_id'] ?? 0) : 0;
+        }
+        return $res;
+    }
+
+    $uid   = is_array($userLogin) ? (int) ($userLogin['id'] ?? $userLogin['user_id'] ?? 0) : 0;
+    $wilId = is_array($userLogin) ? (int) ($userLogin['wilayah_id'] ?? 0) : 0;
+    if ($adaWilCol && $wilId > 0) {
+        $ph = ':' . $prefix . '_wil';
+        return ['sql' => "{$alias}.wilayah_id = {$ph}", 'params' => [$ph => $wilId], 'wilayah_id' => $wilId];
+    }
+    if ($uid > 0) {
+        $ph = ':' . $prefix . '_uid';
+        return ['sql' => "{$alias}.user_id = {$ph}", 'params' => [$ph => $uid], 'wilayah_id' => $wilId];
+    }
+    return ['sql' => '1 = 0', 'params' => [], 'wilayah_id' => 0];
+}
+
 function normLokasiFC(string $lok): string {
     return strtoupper(preg_replace('/\s+/', ' ', trim($lok)) ?? '');
 }
 
-function ambilDaftarKasbunFC(PDO $pdo): array {
+function ambilDaftarKasbunFC(PDO $pdo, int $wilayahAktifId = 0): array {
     $hasKasbun = fcTableExists($pdo, 'kasbun');
     $hasUsers  = fcTableExists($pdo, 'users');
+    $hasWilUsers  = $hasUsers && fcHasColumn($pdo, 'users', 'wilayah_id');
+    $hasWilKasbun = $hasKasbun && fcHasColumn($pdo, 'kasbun', 'wilayah_id');
     $map = [];
     if ($hasKasbun) {
         $usersById = []; $usersByUsername = [];
         if ($hasUsers) {
-            foreach ($pdo->query("SELECT id, username, nama_lengkap, role FROM users")->fetchAll(PDO::FETCH_ASSOC) as $ur) {
+            $sqlU = "SELECT id, username, nama_lengkap, role FROM users";
+            $paramU = [];
+            if ($wilayahAktifId > 0 && $hasWilUsers) {
+                $sqlU .= " WHERE wilayah_id = ?";
+                $paramU[] = $wilayahAktifId;
+            }
+            $stU = $pdo->prepare($sqlU);
+            $stU->execute($paramU);
+            foreach ($stU->fetchAll(PDO::FETCH_ASSOC) as $ur) {
                 $usersById[(int) $ur['id']] = $ur;
                 $usersByUsername[strtolower(trim((string) $ur['username']))] = $ur;
             }
         }
-        foreach ($pdo->query("SELECT id, kode_kasbun, nama_kasbun, user_id FROM kasbun ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC) as $rk) {
+        $sqlK = "SELECT id, kode_kasbun, nama_kasbun, user_id FROM kasbun";
+        $paramK = [];
+        if ($wilayahAktifId > 0 && $hasWilKasbun) {
+            $sqlK .= " WHERE wilayah_id = ?";
+            $paramK[] = $wilayahAktifId;
+        }
+        $sqlK .= " ORDER BY id ASC";
+        $stK = $pdo->prepare($sqlK);
+        $stK->execute($paramK);
+        foreach ($stK->fetchAll(PDO::FETCH_ASSOC) as $rk) {
             $kid = (int) $rk['id']; $uid = (int) ($rk['user_id'] ?? 0);
             $kode = strtoupper(trim((string) ($rk['kode_kasbun'] ?? '')));
             $uRow = $uid > 0 ? ($usersById[$uid] ?? null) : null;
@@ -230,7 +320,16 @@ function ambilDaftarKasbunFC(PDO $pdo): array {
         }
     }
     if ($hasUsers) {
-        foreach ($pdo->query("SELECT id, username, nama_lengkap FROM users WHERE LOWER(TRIM(role)) = 'kasbun' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC) as $ur) {
+        $sqlUK = "SELECT id, username, nama_lengkap FROM users WHERE LOWER(TRIM(role)) = 'kasbun'";
+        $paramUK = [];
+        if ($wilayahAktifId > 0 && $hasWilUsers) {
+            $sqlUK .= " AND wilayah_id = ?";
+            $paramUK[] = $wilayahAktifId;
+        }
+        $sqlUK .= " ORDER BY id ASC";
+        $stUK = $pdo->prepare($sqlUK);
+        $stUK->execute($paramUK);
+        foreach ($stUK->fetchAll(PDO::FETCH_ASSOC) as $ur) {
             $uid = (int) $ur['id']; $ada = false;
             foreach ($map as $item) { if ((int) $item['user_id'] === $uid) { $ada = true; break; } }
             if (!$ada) {
@@ -465,11 +564,14 @@ $colSapId = in_array('id', $kolomSap, true) ? 'sr.id' : 'NULL';
 $colGrp03Act = in_array('grp_lvl_03', $kolomAct, true) ? 'a.grp_lvl_03' : 'NULL';
 $colGrp04Act = in_array('grp_lvl_04', $kolomAct, true) ? 'a.grp_lvl_04' : 'NULL';
 
+$scopeFC = fcScopeWhere($pdo, 'a', 'fc_main');
+$wilayahAktifIdFC = (int) ($scopeFC['wilayah_id'] ?? 0);
+
 $userLogin = $_SESSION['user_login'] ?? [];
 $roleUser = strtolower(trim((string) (is_array($userLogin) ? ($userLogin['role'] ?? '') : '')));
 $isKawilLogin = function_exists('isKawil') ? (bool) isKawil($userLogin) : in_array($roleUser, ['kawil', 'admin', 'superadmin'], true);
 $isKasbunLogin = ($roleUser === 'kasbun' && !$isKawilLogin);
-$daftarKasbun = !$isKasbunLogin ? ambilDaftarKasbunFC($pdo) : [];
+$daftarKasbun = !$isKasbunLogin ? ambilDaftarKasbunFC($pdo, $wilayahAktifIdFC) : [];
 $namaKasbunDipilih = '';
 $lokasiKasbunFilter = (!$isKasbunLogin && $filterKasbun !== '') ? ambilLokasiFilterKasbunFC($pdo, $filterKasbun, $daftarKasbun, $namaKasbunDipilih) : [];
 
@@ -481,10 +583,21 @@ foreach ($daftarKasbun as $kb) {
     }
 }
 
-$daftarWilayah = $pdo->query("SELECT DISTINCT wilayah FROM activities WHERE wilayah IS NOT NULL AND wilayah <> '' ORDER BY wilayah")->fetchAll(PDO::FETCH_COLUMN);
-$daftarLokasi = $pdo->query("SELECT DISTINCT lokasi FROM activities WHERE lokasi IS NOT NULL AND lokasi <> '' ORDER BY lokasi")->fetchAll(PDO::FETCH_COLUMN);
-$daftarAktivitas = $pdo->query("SELECT DISTINCT deskripsi FROM activities WHERE deskripsi IS NOT NULL AND deskripsi <> '' ORDER BY deskripsi")->fetchAll(PDO::FETCH_COLUMN);
-$daftarStatusTanaman = $pdo->query("SELECT DISTINCT status_tanaman FROM activities WHERE status_tanaman IS NOT NULL AND status_tanaman <> '' ORDER BY status_tanaman")->fetchAll(PDO::FETCH_COLUMN);
+$stWil = $pdo->prepare("SELECT DISTINCT wilayah FROM activities a WHERE " . $scopeFC['sql'] . " AND wilayah IS NOT NULL AND wilayah <> '' ORDER BY wilayah");
+$stWil->execute($scopeFC['params']);
+$daftarWilayah = $stWil->fetchAll(PDO::FETCH_COLUMN);
+
+$stLok = $pdo->prepare("SELECT DISTINCT lokasi FROM activities a WHERE " . $scopeFC['sql'] . " AND lokasi IS NOT NULL AND lokasi <> '' ORDER BY lokasi");
+$stLok->execute($scopeFC['params']);
+$daftarLokasi = $stLok->fetchAll(PDO::FETCH_COLUMN);
+
+$stAkt = $pdo->prepare("SELECT DISTINCT deskripsi FROM activities a WHERE " . $scopeFC['sql'] . " AND deskripsi IS NOT NULL AND deskripsi <> '' ORDER BY deskripsi");
+$stAkt->execute($scopeFC['params']);
+$daftarAktivitas = $stAkt->fetchAll(PDO::FETCH_COLUMN);
+
+$stSts = $pdo->prepare("SELECT DISTINCT status_tanaman FROM activities a WHERE " . $scopeFC['sql'] . " AND status_tanaman IS NOT NULL AND status_tanaman <> '' ORDER BY status_tanaman");
+$stSts->execute($scopeFC['params']);
+$daftarStatusTanaman = $stSts->fetchAll(PDO::FETCH_COLUMN);
 
 $tampilkanHasil = ($filterWilayah !== '' || $filterKasbun !== '' || $filterLokasi !== '' || $filterAktivitas !== '' || $filterStatus !== '' || isset($_GET['hitung']) || $isExportExcel || $kalBulanAwal !== '' || $kalTglAwal !== '');
 $daftarForecast = $daftarTerlambat = $dataSimulasiAwal = [];
@@ -494,11 +607,21 @@ if ($tampilkanHasil) {
     $liburMap = array_fill_keys(array_keys(daftarHariLibur()), true);
     $orderSap = in_array('id', $kolomSap, true) ? ', sr.id ASC' : '';
     $tglExpr = $punyaTglSap ? "COALESCE(NULLIF(TRIM(CAST(sr.tanggal_realisasi AS CHAR)), ''), NULLIF(TRIM(CAST(sr.tanggal_realisasi AS CHAR)), '0000-00-00'), a.tanggal_realisasi)" : "a.tanggal_realisasi";
-    $sql = "SELECT a.id, {$colSapId} AS sap_id, TRIM(a.wilayah) AS wilayah, TRIM(a.lokasi) AS lokasi, TRIM(a.status_tanaman) AS status_tanaman, TRIM(a.deskripsi) AS deskripsi, a.kode_aktivitas, {$tglExpr} AS tanggal_realisasi, {$colKodeBahan} AS kode_bahan, {$colDescBahan} AS deskripsi_bahan, {$colLuasHasil} AS luas_hasil_val, {$colLuasAktif} AS luas_aktif_val, {$colQtyResource} AS qty_val, {$colUomResource} AS uom_val, {$colGrp03Act} AS grp_lvl_03, {$colGrp04Act} AS grp_lvl_04 FROM activities a LEFT JOIN sap_records sr ON sr.activity_id = a.id ORDER BY a.wilayah, a.lokasi, a.deskripsi, tanggal_realisasi ASC, a.id ASC{$orderSap}";
-    $semuaBaris = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+    $sql = "SELECT a.id, {$colSapId} AS sap_id, TRIM(a.wilayah) AS wilayah, TRIM(a.lokasi) AS lokasi, TRIM(a.status_tanaman) AS status_tanaman, TRIM(a.deskripsi) AS deskripsi, a.kode_aktivitas, {$tglExpr} AS tanggal_realisasi, {$colKodeBahan} AS kode_bahan, {$colDescBahan} AS deskripsi_bahan, {$colLuasHasil} AS luas_hasil_val, {$colLuasAktif} AS luas_aktif_val, {$colQtyResource} AS qty_val, {$colUomResource} AS uom_val, {$colGrp03Act} AS grp_lvl_03, {$colGrp04Act} AS grp_lvl_04 FROM activities a LEFT JOIN sap_records sr ON sr.activity_id = a.id WHERE " . $scopeFC['sql'] . " ORDER BY a.wilayah, a.lokasi, a.deskripsi, tanggal_realisasi ASC, a.id ASC{$orderSap}";
+    $stmtMain = $pdo->prepare($sql);
+    $stmtMain->execute($scopeFC['params']);
+    $semuaBaris = $stmtMain->fetchAll(PDO::FETCH_ASSOC);
     $kelompok = [];
     $lokasiUserRaw = is_array($userLogin) ? ($userLogin['lokasi'] ?? []) : [];
     $lokasiUserList = is_string($lokasiUserRaw) && trim($lokasiUserRaw) !== '' ? [normLokasiFC($lokasiUserRaw)] : array_values(array_filter(array_map(fn($x) => normLokasiFC((string)$x), is_array($lokasiUserRaw) ? $lokasiUserRaw : [])));
+    if (empty($lokasiUserList) && is_array($userLogin) && !empty($userLogin['id']) && fcTableExists($pdo, 'user_lokasi')) {
+        $stUL = $pdo->prepare("SELECT lokasi FROM user_lokasi WHERE user_id = ? AND lokasi <> ''");
+        $stUL->execute([(int) $userLogin['id']]);
+        foreach ($stUL->fetchAll(PDO::FETCH_COLUMN) as $lk) {
+            $nk = normLokasiFC((string) $lk);
+            if ($nk !== '') $lokasiUserList[] = $nk;
+        }
+    }
     foreach ($semuaBaris as $row) {
         $lokNorm = normLokasiFC((string) ($row['lokasi'] ?? ''));
         if ($isKasbunLogin && (empty($lokasiUserList) || !in_array($lokNorm, $lokasiUserList, true))) continue;
@@ -602,7 +725,7 @@ details.fc-lipat > summary .fc-sum-sub { font-size: 12.5px; font-weight: 600; co
 .fc-hint { font-size: 11px; color: var(--ggf-muted); margin-top: 4px; }
 .fc-field input, .fc-field select { width: 100%; min-width: 0; padding: 9px 11px; border: 1px solid var(--ggf-line); border-radius: 8px; background: #fff; font-size: 13px; color: var(--ggf-text); box-sizing: border-box; }
 .fc-field input:focus, .fc-field select:focus { outline: none; border-color: var(--ggf-green); }
-.ac-list { position: absolute; top: 100%; left: 0; right: 0; z-99; background: #fff; border: 1px solid var(--ggf-line); border-top: none; border-radius: 0 0 8px 8px; max-height: 210px; overflow-y: auto; box-shadow: 0 8px 18px rgba(0, 0, 0, 0.08); display: none; }
+.ac-list { position: absolute; top: 100%; left: 0; right: 0; z-index: 99; background: #fff; border: 1px solid var(--ggf-line); border-top: none; border-radius: 0 0 8px 8px; max-height: 210px; overflow-y: auto; box-shadow: 0 8px 18px rgba(0, 0, 0, 0.08); display: none; }
 .ac-list.show { display: block; }
 .ac-item { padding: 8px 11px; font-size: 13px; cursor: pointer; border-bottom: 1px solid #f0f4f1; }
 .ac-item:hover, .ac-item.active { background: var(--ggf-green-soft); color: var(--ggf-green-dark); font-weight: 700; }

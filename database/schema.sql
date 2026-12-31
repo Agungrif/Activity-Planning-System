@@ -7,7 +7,7 @@ USE aktivitas_wilayah2;
 
 -- 0. Master wilayah. ID 1-7 sengaja mengikuti kode AW01-AW07.
 CREATE TABLE wilayah (
-    id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+    id INT UNSIGNED NOT NULL PRIMARY KEY,
     kode VARCHAR(100) NOT NULL UNIQUE,
     nama VARCHAR(100) NOT NULL,
     status_import VARCHAR(20) NOT NULL DEFAULT 'kosong',
@@ -33,7 +33,7 @@ CREATE TABLE users (
     jabatan VARCHAR(100) NULL DEFAULT 'Staff Estate PG 1',
     role VARCHAR(50) NULL DEFAULT '',
     is_active TINYINT(1) NOT NULL DEFAULT 1,
-    wilayah_id TINYINT UNSIGNED NULL,
+    wilayah_id INT UNSIGNED NULL,
     created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_users_wilayah FOREIGN KEY (wilayah_id)
         REFERENCES wilayah(id) ON DELETE SET NULL,
@@ -43,7 +43,7 @@ CREATE TABLE users (
 -- 1. Riwayat proses impor Excel SAP
 CREATE TABLE import_batches (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    wilayah_id TINYINT UNSIGNED NULL,
+    wilayah_id INT UNSIGNED NULL,
     nama_file VARCHAR(255) NOT NULL,
     file_hash CHAR(64) NULL,
     tanggal_impor TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -66,7 +66,7 @@ CREATE TABLE import_batches (
 CREATE TABLE activities (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     activity_key VARCHAR(191) NOT NULL UNIQUE,
-    wilayah_id TINYINT UNSIGNED NULL,
+    wilayah_id INT UNSIGNED NULL,
     wilayah VARCHAR(100) NOT NULL,
     lokasi VARCHAR(150) NOT NULL,
     status_tanaman VARCHAR(100) NULL,
@@ -92,7 +92,7 @@ CREATE TABLE sap_records (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     activity_id BIGINT UNSIGNED NULL,
     import_batch_id BIGINT UNSIGNED NOT NULL,
-    wilayah_id TINYINT UNSIGNED NULL,
+    wilayah_id INT UNSIGNED NULL,
     nomor_baris INT UNSIGNED NULL,
 
     kode_bahan VARCHAR(150) NULL,

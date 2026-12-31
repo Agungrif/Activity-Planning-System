@@ -115,10 +115,23 @@ $isKawil  = !$isKasbun && (
 
 $adaKolWilayahAct = muHasColumn($pdo, 'activities', 'wilayah_id');
 $adaKolWilayahSap = muHasColumn($pdo, 'sap_records', 'wilayah_id');
-$scopeAct = (function_exists('buildScopeWilayahWhere') && $adaKolWilayahAct)
-    ? buildScopeWilayahWhere($pdo, 'a', 'akt_w')
-    : ['sql' => '1 = 1', 'params' => [], 'wilayah_id' => 2];
-$wilayahAktifId = (int) ($scopeAct['wilayah_id'] ?? 2);
+if (function_exists('buildScopeWilayahWhere')) {
+    $scopeAct = buildScopeWilayahWhere($pdo, 'a', 'akt_w');
+    if (!array_key_exists('wilayah_id', $scopeAct)) {
+        $scopeAct['wilayah_id'] = is_array($userLogin) ? (int) ($userLogin['wilayah_id'] ?? 0) : 0;
+    }
+} else {
+    $uidScope = is_array($userLogin) ? (int) ($userLogin['id'] ?? $userLogin['user_id'] ?? 0) : 0;
+    $wilScope = is_array($userLogin) ? (int) ($userLogin['wilayah_id'] ?? 0) : 0;
+    if ($adaKolWilayahAct && $wilScope > 0) {
+        $scopeAct = ['sql' => 'a.wilayah_id = :akt_w_wil', 'params' => [':akt_w_wil' => $wilScope], 'wilayah_id' => $wilScope];
+    } elseif ($uidScope > 0) {
+        $scopeAct = ['sql' => 'a.user_id = :akt_w_uid', 'params' => [':akt_w_uid' => $uidScope], 'wilayah_id' => $wilScope];
+    } else {
+        $scopeAct = ['sql' => '1 = 0', 'params' => [], 'wilayah_id' => 0];
+    }
+}
+$wilayahAktifId = (int) ($scopeAct['wilayah_id'] ?? 0);
 
 // Ambil daftar lokasi khusus kasbun jika user adalah kasbun
 $lokasiKasbun = [];
@@ -187,11 +200,16 @@ try {
         $mapKasbun = [];
 
         if ($hasKasbun) {
-            $rowsK = $pdo->query("
-                SELECT id, kode_kasbun, nama_kasbun, user_id
-                FROM kasbun
-                ORDER BY id ASC
-            ")->fetchAll(PDO::FETCH_ASSOC);
+            $sqlK = "SELECT id, kode_kasbun, nama_kasbun, user_id FROM kasbun";
+            $paramK = [];
+            if ($wilayahAktifId > 0 && muHasColumn($pdo, 'kasbun', 'wilayah_id')) {
+                $sqlK .= " WHERE wilayah_id = ?";
+                $paramK[] = $wilayahAktifId;
+            }
+            $sqlK .= " ORDER BY id ASC";
+            $stmtK = $pdo->prepare($sqlK);
+            $stmtK->execute($paramK);
+            $rowsK = $stmtK->fetchAll(PDO::FETCH_ASSOC);
 
             $usersById = [];
             $usersByUsername = [];
@@ -233,12 +251,15 @@ try {
         }
 
         if ($hasUsers) {
-            $stmtUK = $pdo->query("
-                SELECT id, username, nama_lengkap
-                FROM users
-                WHERE LOWER(TRIM(role)) = 'kasbun'
-                ORDER BY id ASC
-            ");
+            $sqlUK = "SELECT id, username, nama_lengkap FROM users WHERE LOWER(TRIM(role)) = 'kasbun'";
+            $paramUK = [];
+            if ($wilayahAktifId > 0 && muHasColumn($pdo, 'users', 'wilayah_id')) {
+                $sqlUK .= " AND wilayah_id = ?";
+                $paramUK[] = $wilayahAktifId;
+            }
+            $sqlUK .= " ORDER BY id ASC";
+            $stmtUK = $pdo->prepare($sqlUK);
+            $stmtUK->execute($paramUK);
             foreach ($stmtUK->fetchAll(PDO::FETCH_ASSOC) as $ur) {
                 $uid = (int) $ur['id'];
                 $sudahAda = false;

@@ -109,17 +109,22 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
     $logoSrc = ggfResolveLogoPath();
     $favicon = ggfFaviconMeta($logoSrc);
     $cssHref = ggfCssHref();
-    // Kunci 'icon' hanya dipakai untuk tampilan (ikon menu), tidak memengaruhi logika
+
     $rawRole = '';
     if (is_array($user)) {
         $rawRole = strtolower(trim((string) ($user['role'] ?? $user['jabatan'] ?? '')));
     }
 
     if (
-        in_array($rawRole, ['kawil', 'kepala_wilayah', 'kepala wilayah', 'admin', 'administrator'], true)
+        in_array($rawRole, ['admin', 'administrator', 'superuser', 'super_user', 'super admin'], true)
+        || str_contains($rawRole, 'superuser')
+        || str_contains($rawRole, 'administrator')
+    ) {
+        $userRoleKey = 'admin';
+    } elseif (
+        in_array($rawRole, ['kawil', 'kepala_wilayah', 'kepala wilayah'], true)
         || str_contains($rawRole, 'kawil')
         || str_contains($rawRole, 'kepala wilayah')
-        || str_contains($rawRole, 'admin')
     ) {
         $userRoleKey = 'kawil';
     } elseif (
@@ -132,22 +137,22 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
         $userRoleKey = 'kasbun';
     }
 
-    $isKawil = ($userRoleKey === 'kawil');
+    $isAdmin = ($userRoleKey === 'admin');
+    $isKawil = ($userRoleKey === 'kawil' || $isAdmin);
+    $homeHref = $isAdmin ? 'manajemen_user.php' : 'index.php';
+    $homeLabel = $isAdmin ? 'Manajemen User' : 'Dashboard';
 
     $allMenus = [
-        ['href' => 'index.php',            'key' => 'dashboard',        'label' => 'Dashboard',          'roles' => ['kawil', 'kasbun'], 'icon' => 'M4 4h6.5v6.5H4V4zm9.5 0H20v6.5h-6.5V4zM4 13.5h6.5V20H4v-6.5zm9.5 0H20V20h-6.5v-6.5z'],
-        ['href' => 'aktivitas.php',        'key' => 'aktivitas',        'label' => 'Data Aktivitas',     'roles' => ['kawil', 'kasbun'], 'icon' => 'M4 6h2v2H4V6zm4 0h12v2H8V6zm-4 5h2v2H4v-2zm4 0h12v2H8v-2zm-4 5h2v2H4v-2zm4 0h12v2H8v-2z'],
-        ['href' => 'lokasi_aktivitas.php', 'key' => 'lokasi_aktivitas', 'label' => 'Lokasi Aktivitas',  'roles' => ['kawil', 'kasbun'], 'icon' => 'M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z'],
-        ['href' => 'rencana.php',          'key' => 'rencana',          'label' => 'Monitoring Interval','roles' => ['kawil', 'kasbun'], 'icon' => 'M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9zm4.2 10.2H11.5a.75.75 0 0 1-.75-.75V7.5a.75.75 0 0 1 1.5 0v4.2h3.95a.75.75 0 0 1 0 1.5z'],
-        ['href' => 'forecast.php',         'key' => 'forecast',         'label' => 'Forecast Aktivitas', 'roles' => ['kawil', 'kasbun'], 'icon' => 'M4 19V5h2v12h14v2H4zm4-4V9h2v6H8zm4 0V6h2v9h-2zm4 0v-4h2v4h-2z'],
-        ['href' => 'import.php',           'key' => 'import',           'label' => 'Impor Excel SAP',    'roles' => ['kawil'],           'icon' => 'M12 3l5 5h-3.5v6h-3V8H7l5-5zM5 17h14v3H5v-3z'],
-        ['href' => 'manajemen_user.php',   'key' => 'manajemen_user',   'label' => 'Manajemen User',     'roles' => ['kawil'],           'icon' => 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z'],
+        ['href' => 'index.php',            'key' => 'dashboard',        'label' => 'Dashboard',           'roles' => ['kawil', 'kasbun'],          'icon' => 'M4 4h6.5v6.5H4V4zm9.5 0H20v6.5h-6.5V4zM4 13.5h6.5V20H4v-6.5zm9.5 0H20V20h-6.5v-6.5z'],
+        ['href' => 'aktivitas.php',        'key' => 'aktivitas',        'label' => 'Data Aktivitas',      'roles' => ['kawil', 'kasbun'],          'icon' => 'M4 6h2v2H4V6zm4 0h12v2H8V6zm-4 5h2v2H4v-2zm4 0h12v2H8v-2zm-4 5h2v2H4v-2zm4 0h12v2H8v-2z'],
+        ['href' => 'lokasi_aktivitas.php', 'key' => 'lokasi_aktivitas', 'label' => 'Lokasi Aktivitas',   'roles' => ['kawil', 'kasbun'],          'icon' => 'M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z'],
+        ['href' => 'rencana.php',          'key' => 'rencana',          'label' => 'Monitoring Interval', 'roles' => ['kawil', 'kasbun'],          'icon' => 'M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9zm4.2 10.2H11.5a.75.75 0 0 1-.75-.75V7.5a.75.75 0 0 1 1.5 0v4.2h3.95a.75.75 0 0 1 0 1.5z'],
+        ['href' => 'forecast.php',         'key' => 'forecast',         'label' => 'Forecast Aktivitas',  'roles' => ['kawil', 'kasbun'],          'icon' => 'M4 19V5h2v12h14v2H4zm4-4V9h2v6H8zm4 0V6h2v9h-2zm4 0v-4h2v4h-2z'],
+        ['href' => 'import.php',           'key' => 'import',           'label' => 'Impor Excel SAP',     'roles' => ['kawil'],                    'icon' => 'M12 3l5 5h-3.5v6h-3V8H7l5-5zM5 17h14v3H5v-3z'],
+        ['href' => 'manajemen_user.php',   'key' => 'manajemen_user',   'label' => 'Manajemen User',      'roles' => ['kawil', 'admin'],           'icon' => 'M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z'],
     ];
 
     $menus = array_values(array_filter($allMenus, static function (array $item) use ($userRoleKey): bool {
-        if ($userRoleKey === '') {
-            return in_array('kasbun', $item['roles'], true);
-        }
         return in_array($userRoleKey, $item['roles'], true);
     }));
 
@@ -1882,7 +1887,7 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
     <body>
     <div class="ggf-shell">
         <aside class="ggf-sidebar" id="ggfSidebar" aria-label="Navigasi Utama" data-mobile-open="0" data-desktop-hidden="0">
-            <a href="index.php" class="ggf-brand" title="Kembali ke Dashboard">
+            <a href="<?= htmlspecialchars($homeHref, ENT_QUOTES, 'UTF-8') ?>" class="ggf-brand" title="Kembali ke <?= htmlspecialchars($homeLabel, ENT_QUOTES, 'UTF-8') ?>">
                 <div class="ggf-brand-logo">
                     <?php if ($logoSrc !== null): ?>
                         <img src="<?= htmlspecialchars($logoSrc, ENT_QUOTES, 'UTF-8') ?>" alt="Logo GGF">
@@ -1973,11 +1978,11 @@ function renderGgfHeader(string $pageTitle, string $pageSub, string $activeMenu)
                                 <strong><?= htmlspecialchars($userLabel, ENT_QUOTES, 'UTF-8') ?></strong>
                                 <span><?= htmlspecialchars($userRole, ENT_QUOTES, 'UTF-8') ?></span>
                             </div>
-                            <a href="index.php" role="menuitem">
+                            <a href="<?= htmlspecialchars($homeHref, ENT_QUOTES, 'UTF-8') ?>" role="menuitem">
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                     <path d="M12 4a9 9 0 0 0-9 9c0 2.22.81 4.25 2.15 5.82.34.4.85.62 1.38.62h10.94c.53 0 1.04-.22 1.38-.62A8.96 8.96 0 0 0 21 13a9 9 0 0 0-9-9zm0 11a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3.66-5.74-2.2 3.1a2.4 2.4 0 0 0-1.46-.36l2.44-3.44a.75.75 0 0 1 1.22.7z"/>
                                 </svg>
-                                <span>Dashboard</span>
+                                <span><?= htmlspecialchars($homeLabel, ENT_QUOTES, 'UTF-8') ?></span>
                             </a>
                             <div class="ggf-profile-divider"></div>
                             <a href="logout.php" class="is-danger" role="menuitem">

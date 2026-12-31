@@ -1,4 +1,8 @@
 <?php
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
 require dirname(__DIR__) . '/config/database.php';
 
 $scopePath = dirname(__DIR__) . '/includes/scope_wilayah.php';
@@ -15,6 +19,11 @@ function kembali(string $status, string $pesan): never
     exit;
 }
 
+if (!isset($_SESSION['user_login']) || !is_array($_SESSION['user_login'])) {
+    header('Location: ../login.php');
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     kembali('gagal', 'Metode permintaan tidak valid.');
 }
@@ -24,8 +33,15 @@ if ($batchId <= 0) {
     kembali('gagal', 'ID riwayat impor tidak valid.');
 }
 
-$wilayahAktifId = function_exists('resolveWilayahAktifId') ? resolveWilayahAktifId($pdo) : 2;
-$lintasWilayah  = function_exists('userBisaLintasWilayah') ? userBisaLintasWilayah() : false;
+$sessionWilayah = $_SESSION['user_login']['wilayah_id'] ?? null;
+if (is_numeric($sessionWilayah) && (int) $sessionWilayah >= 1 && (int) $sessionWilayah <= 7) {
+    $wilayahAktifId = (int) $sessionWilayah;
+} elseif (function_exists('resolveWilayahAktifId')) {
+    $wilayahAktifId = (int) resolveWilayahAktifId($pdo);
+} else {
+    $wilayahAktifId = 2;
+}
+$lintasWilayah = function_exists('userBisaLintasWilayah') ? userBisaLintasWilayah() : false;
 
 try {
     $kolBatch = $pdo->query("SHOW COLUMNS FROM import_batches")->fetchAll(PDO::FETCH_COLUMN);
@@ -53,8 +69,16 @@ try {
 
     $pdo->beginTransaction();
 
-    $delSap = $pdo->prepare("DELETE FROM sap_records WHERE import_batch_id = ?");
-    $delSap->execute([$batchId]);
+    $kolSap = $pdo->query("SHOW COLUMNS FROM sap_records")->fetchAll(PDO::FETCH_COLUMN);
+    $adaSapWilayah = in_array('wilayah_id', $kolSap, true);
+
+    if ($adaSapWilayah && !$lintasWilayah) {
+        $delSap = $pdo->prepare("DELETE FROM sap_records WHERE import_batch_id = ? AND wilayah_id = ?");
+        $delSap->execute([$batchId, $wilayahAktifId]);
+    } else {
+        $delSap = $pdo->prepare("DELETE FROM sap_records WHERE import_batch_id = ?");
+        $delSap->execute([$batchId]);
+    }
     $jumlahDihapus = $delSap->rowCount();
 
     $pdo->exec("
@@ -74,8 +98,13 @@ try {
         SET a.tanggal_realisasi = s.max_tgl
     ");
 
-    $delBatch = $pdo->prepare("DELETE FROM import_batches WHERE id = ?");
-    $delBatch->execute([$batchId]);
+    if ($adaKolWilayah && !$lintasWilayah) {
+        $delBatch = $pdo->prepare("DELETE FROM import_batches WHERE id = ? AND wilayah_id = ?");
+        $delBatch->execute([$batchId, $wilayahAktifId]);
+    } else {
+        $delBatch = $pdo->prepare("DELETE FROM import_batches WHERE id = ?");
+        $delBatch->execute([$batchId]);
+    }
 
     if ($batchWilayahId >= 1 && $batchWilayahId <= 7) {
         $cekSisa = $pdo->prepare("

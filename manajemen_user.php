@@ -1,9 +1,11 @@
 <?php
-require_once __DIR__ . '/config/database.php';
-require_once __DIR__ . '/includes/layout.php';
-
 if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
+}
+
+require_once __DIR__ . '/config/database.php';
+if (file_exists(__DIR__ . '/includes/scope_wilayah.php')) {
+    require_once __DIR__ . '/includes/scope_wilayah.php';
 }
 
 if (empty($_SESSION['csrf_mu'])) {
@@ -17,6 +19,12 @@ if (!function_exists('h')) {
     }
 }
 
+if (!function_exists('isAdminRole')) {
+    function isAdminRole(string $role): bool {
+        return in_array(strtolower(trim($role)), ['admin', 'administrator', 'superuser', 'super_user'], true);
+    }
+}
+
 if (!function_exists('isKawil')) {
     function isKawil(): bool {
         $user = $_SESSION['user_login'] ?? null;
@@ -24,7 +32,7 @@ if (!function_exists('isKawil')) {
             return false;
         }
         $role = strtolower(trim((string) ($user['role'] ?? '')));
-        if (in_array($role, ['kawil', 'admin', 'superuser'], true)) {
+        if (in_array($role, ['kawil', 'admin', 'administrator', 'superuser', 'super_user'], true)) {
             return true;
         }
         $jabatan = strtolower(trim((string) ($user['jabatan'] ?? '')));
@@ -36,6 +44,8 @@ if (!isKawil()) {
     header('Location: index.php');
     exit;
 }
+
+require_once __DIR__ . '/includes/layout.php';
 
 $pesanSukses    = '';
 $pesanError     = '';
@@ -89,6 +99,33 @@ $hasKasbunTable          = tableExists($pdo, 'kasbun');
 $hasKasbunLokasiTable    = tableExists($pdo, 'kasbun_lokasi');
 $hasWilayahTable         = tableExists($pdo, 'wilayah');
 $hasUserLokasiWilayahCol = columnExists($pdo, 'user_lokasi', 'wilayah');
+
+$wilayahCol = null;
+if ($hasWilayahTable) {
+    foreach (['kode_wilayah', 'wilayah', 'kode', 'nama_wilayah'] as $col) {
+        if (columnExists($pdo, 'wilayah', $col)) {
+            $wilayahCol = $col;
+            break;
+        }
+    }
+}
+$hasWilayahIdCol       = $hasWilayahTable && columnExists($pdo, 'wilayah', 'id');
+$hasUsersWilayahIdCol  = columnExists($pdo, 'users', 'wilayah_id');
+$hasUsersWilayahCol    = columnExists($pdo, 'users', 'wilayah');
+$hasActivitiesTable    = tableExists($pdo, 'activities');
+$hasActivitiesWilCol   = $hasActivitiesTable && columnExists($pdo, 'activities', 'wilayah');
+$hasActivitiesWilIdCol = $hasActivitiesTable && columnExists($pdo, 'activities', 'wilayah_id');
+
+$userSession   = $_SESSION['user_login'] ?? [];
+$currentRole   = strtolower(trim((string) ($userSession['role'] ?? '')));
+$isSuperScope  = isAdminRole($currentRole);
+$scopeWilId    = function_exists('getActiveWilayahId') ? (int) getActiveWilayahId() : (int) ($userSession['wilayah_id'] ?? 0);
+$scopeWilKode  = strtoupper(trim((string) ($userSession['wilayah'] ?? $userSession['kode_wilayah'] ?? '')));
+if ($scopeWilId > 0 && $scopeWilKode === '' && $hasWilayahIdCol && $wilayahCol !== null) {
+    $stW = $pdo->prepare("SELECT `{$wilayahCol}` FROM wilayah WHERE id = ? LIMIT 1");
+    $stW->execute([$scopeWilId]);
+    $scopeWilKode = normalizeWilayah((string) $stW->fetchColumn());
+}
 
 $stmtIdx = $pdo->prepare("
     SELECT COUNT(*) FROM information_schema.statistics
@@ -173,14 +210,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $bukaFormTambah = true;
             $username       = trim($_POST['username'] ?? '');
             $namaLengkap    = trim($_POST['nama_lengkap'] ?? '');
-            $wilayahPilih   = normalizeWilayah((string) ($_POST['wilayah'] ?? 'AW02'));
+            $wilayahPilih   = normalizeWilayah((string) ($_POST['wilayah'] ?? ($scopeWilKode !== '' ? $scopeWilKode : 'AW02')));
             $wilayahBaruRaw = trim((string) ($_POST['wilayah_baru'] ?? ''));
             $wilayahFinal   = $wilayahBaruRaw !== '' ? normalizeWilayah($wilayahBaruRaw) : $wilayahPilih;
 
             $jabatanInput = trim($_POST['jabatan'] ?? '');
-            $jabatan      = $jabatanInput !== '' ? $jabatanInput : "Kasbun — {$wilayahFinal}";
             $password     = (string) ($_POST['password'] ?? '');
-            $role         = ($_POST['role'] ?? 'kasbun') === 'kawil' ? 'kawil' : 'kasbun';
+            $roleInput    = strtolower(trim((string) ($_POST['role'] ?? 'kasbun')));
+
+            if ($roleInput === 'admin' && $isSuperScope) {
+                $role = 'admin';
+            } elseif ($roleInput === 'kawil') {
+                $role = 'kawil';
+            } else {
+                $role = 'kasbun';
+            }
+
+            $jabatan = $jabatanInput !== ''
+                ? $jabatanInput
+                : ($role === 'admin' ? 'Administrator Sistem' : ($role === 'kawil' ? "Kawil — {$wilayahFinal}" : "Kasbun — {$wilayahFinal}"));
 
             if ($username === '' || $namaLengkap === '' || strlen($password) < 4) {
                 throw new RuntimeException('Username, Nama Lengkap, dan Password (minimal 4 karakter) wajib diisi.');
@@ -194,17 +242,46 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->beginTransaction();
 
-            if ($hasWilayahTable) {
-                $insW = $pdo->prepare("INSERT IGNORE INTO wilayah (kode_wilayah) VALUES (?)");
+            $targetWilId = $scopeWilId;
+            if ($hasWilayahTable && $wilayahCol !== null) {
+                $insW = $pdo->prepare("INSERT IGNORE INTO wilayah (`{$wilayahCol}`) VALUES (?)");
                 $insW->execute([$wilayahFinal]);
+                if ($hasWilayahIdCol) {
+                    $stWid = $pdo->prepare("SELECT id FROM wilayah WHERE UPPER(TRIM(`{$wilayahCol}`)) = ? LIMIT 1");
+                    $stWid->execute([$wilayahFinal]);
+                    $foundWid = (int) $stWid->fetchColumn();
+                    if ($foundWid > 0) {
+                        $targetWilId = $foundWid;
+                    }
+                }
             }
 
             $hash = password_hash($password, PASSWORD_DEFAULT);
-            $stmt = $pdo->prepare("
-                INSERT INTO users (username, password, nama_lengkap, jabatan, role, is_active)
-                VALUES (?, ?, ?, ?, ?, 1)
-            ");
-            $stmt->execute([$username, $hash, $namaLengkap, $jabatan, $role]);
+            if ($hasUsersWilayahIdCol && $hasUsersWilayahCol) {
+                $stmt = $pdo->prepare("
+                    INSERT INTO users (username, password, nama_lengkap, jabatan, role, wilayah_id, wilayah, is_active)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+                ");
+                $stmt->execute([$username, $hash, $namaLengkap, $jabatan, $role, $targetWilId ?: null, $wilayahFinal]);
+            } elseif ($hasUsersWilayahIdCol) {
+                $stmt = $pdo->prepare("
+                    INSERT INTO users (username, password, nama_lengkap, jabatan, role, wilayah_id, is_active)
+                    VALUES (?, ?, ?, ?, ?, ?, 1)
+                ");
+                $stmt->execute([$username, $hash, $namaLengkap, $jabatan, $role, $targetWilId ?: null]);
+            } elseif ($hasUsersWilayahCol) {
+                $stmt = $pdo->prepare("
+                    INSERT INTO users (username, password, nama_lengkap, jabatan, role, wilayah, is_active)
+                    VALUES (?, ?, ?, ?, ?, ?, 1)
+                ");
+                $stmt->execute([$username, $hash, $namaLengkap, $jabatan, $role, $wilayahFinal]);
+            } else {
+                $stmt = $pdo->prepare("
+                    INSERT INTO users (username, password, nama_lengkap, jabatan, role, is_active)
+                    VALUES (?, ?, ?, ?, ?, 1)
+                ");
+                $stmt->execute([$username, $hash, $namaLengkap, $jabatan, $role]);
+            }
             $newUserId = (int) $pdo->lastInsertId();
 
             if ($hasKasbunTable && $role === 'kasbun') {
@@ -215,7 +292,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
             $bukaFormTambah = false;
-            $pesanSukses = "Akun '{$namaLengkap}' ({$username}) untuk wilayah {$wilayahFinal} berhasil dibuat.";
+            $pesanSukses = "Akun '{$namaLengkap}' ({$username}) dengan role " . strtoupper($role) . " untuk wilayah {$wilayahFinal} berhasil dibuat.";
 
         } elseif ($aksi === 'edit_user') {
             $userId       = (int) ($_POST['user_id'] ?? 0);
@@ -224,6 +301,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $jabatan      = trim($_POST['jabatan'] ?? '');
             $passwordBaru = (string) ($_POST['password_baru'] ?? '');
             $isActive     = isset($_POST['is_active']) ? 1 : 0;
+            $roleBaruRaw  = strtolower(trim((string) ($_POST['role'] ?? '')));
 
             if ($userId <= 0 || $usernameBaru === '' || $namaLengkap === '') {
                 throw new RuntimeException('Username dan Nama Lengkap wajib diisi.');
@@ -236,7 +314,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $oldStmt = $pdo->prepare("
-                SELECT username, nama_lengkap, jabatan, is_active
+                SELECT username, nama_lengkap, jabatan, role, is_active
                 FROM users
                 WHERE id = ?
                 LIMIT 1
@@ -245,6 +323,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $oldUser = $oldStmt->fetch(PDO::FETCH_ASSOC);
             if (!$oldUser) {
                 throw new RuntimeException('Akun user tidak ditemukan.');
+            }
+
+            $roleFinal = (string) ($oldUser['role'] ?? 'kasbun');
+            if ($isSuperScope && in_array($roleBaruRaw, ['admin', 'kawil', 'kasbun'], true)) {
+                $roleFinal = $roleBaruRaw;
             }
 
             $perubahan = [];
@@ -256,6 +339,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             if ((string) $oldUser['jabatan'] !== $jabatan) {
                 $perubahan[] = 'jabatan';
+            }
+            if ((string) ($oldUser['role'] ?? '') !== $roleFinal) {
+                $perubahan[] = "role ({$oldUser['role']} → {$roleFinal})";
             }
             if ((int) $oldUser['is_active'] !== $isActive) {
                 $perubahan[] = 'status (' . ($isActive === 1 ? 'Aktif' : 'Nonaktif') . ')';
@@ -278,17 +364,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $hash = password_hash($passwordBaru, PASSWORD_DEFAULT);
                 $stmt = $pdo->prepare("
                     UPDATE users
-                    SET username = ?, nama_lengkap = ?, jabatan = ?, password = ?, is_active = ?
+                    SET username = ?, nama_lengkap = ?, jabatan = ?, role = ?, password = ?, is_active = ?
                     WHERE id = ?
                 ");
-                $stmt->execute([$usernameBaru, $namaLengkap, $jabatan, $hash, $isActive, $userId]);
+                $stmt->execute([$usernameBaru, $namaLengkap, $jabatan, $roleFinal, $hash, $isActive, $userId]);
             } else {
                 $stmt = $pdo->prepare("
                     UPDATE users
-                    SET username = ?, nama_lengkap = ?, jabatan = ?, is_active = ?
+                    SET username = ?, nama_lengkap = ?, jabatan = ?, role = ?, is_active = ?
                     WHERE id = ?
                 ");
-                $stmt->execute([$usernameBaru, $namaLengkap, $jabatan, $isActive, $userId]);
+                $stmt->execute([$usernameBaru, $namaLengkap, $jabatan, $roleFinal, $isActive, $userId]);
             }
 
             if ($hasKasbunTable) {
@@ -303,6 +389,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['user_login']['username'] = $usernameBaru;
                 $_SESSION['user_login']['nama']     = $namaLengkap;
                 $_SESSION['user_login']['jabatan']  = $jabatan;
+                $_SESSION['user_login']['role']     = $roleFinal;
             }
 
             $pdo->commit();
@@ -316,7 +403,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         } elseif ($aksi === 'simpan_lokasi') {
             $userId        = (int) ($_POST['user_id'] ?? 0);
-            $wilayahLokasi = normalizeWilayah((string) ($_POST['wilayah_lokasi'] ?? 'AW02'));
+            $wilayahLokasi = normalizeWilayah((string) ($_POST['wilayah_lokasi'] ?? ($scopeWilKode !== '' ? $scopeWilKode : 'AW02')));
             $lokasiDipilih = $_POST['lokasi'] ?? [];
 
             if ($userId <= 0) {
@@ -382,7 +469,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$users = $pdo->query("
+$usersWhere  = [];
+$usersParams = [];
+
+if (!$isSuperScope) {
+    $conds = [];
+    if ($hasUsersWilayahIdCol && $scopeWilId > 0) {
+        $conds[] = "u.wilayah_id = ?";
+        $usersParams[] = $scopeWilId;
+    }
+    if ($hasUsersWilayahCol && $scopeWilKode !== '') {
+        $conds[] = "UPPER(TRIM(COALESCE(u.wilayah, ''))) = ?";
+        $usersParams[] = $scopeWilKode;
+    }
+    if ($scopeWilKode !== '') {
+        $conds[] = "(
+            " . ($hasUsersWilayahCol ? "(u.wilayah IS NULL OR TRIM(u.wilayah) = '')" : "1=1") . "
+            AND UPPER(u.jabatan) LIKE ?
+        )";
+        $usersParams[] = '%' . strtoupper($scopeWilKode) . '%';
+    }
+    $currentUserId = (int) ($_SESSION['user_login']['id'] ?? 0);
+    if (!empty($conds)) {
+        $scopeSql = '(' . implode(' OR ', $conds) . ')';
+        if ($currentUserId > 0) {
+            $scopeSql = "({$scopeSql} OR u.id = ?)";
+            $usersParams[] = $currentUserId;
+        }
+        $usersWhere[] = $scopeSql;
+    }
+}
+
+$sqlUsers = "
     SELECT u.id, u.username, u.nama_lengkap, u.jabatan, u.role, u.is_active, u.created_at,
            COUNT(DISTINCT kl.lokasi) AS total_lokasi
     FROM users u
@@ -395,13 +513,31 @@ $users = $pdo->query("
                    = CONCAT('KASBUN_', SUBSTRING(LOWER(u.username), 7)) COLLATE utf8mb4_unicode_ci
            )
     LEFT JOIN kasbun_lokasi kl ON kl.kasbun_id = k.id
+";
+if (!empty($usersWhere)) {
+    $sqlUsers .= " WHERE " . implode(' AND ', $usersWhere);
+}
+$sqlUsers .= "
     GROUP BY u.id
-    ORDER BY FIELD(u.role, 'kawil', 'kasbun'), u.id ASC
-")->fetchAll(PDO::FETCH_ASSOC);
+    ORDER BY FIELD(LOWER(TRIM(u.role)), 'admin', 'administrator', 'superuser', 'kawil', 'kasbun'), u.id ASC
+";
+
+$stmtUsers = $pdo->prepare($sqlUsers);
+$stmtUsers->execute($usersParams);
+$users = $stmtUsers->fetchAll(PDO::FETCH_ASSOC);
 
 $daftarWilayah = ['AW02'];
-if ($hasWilayahTable) {
-    $rowsW = $pdo->query("SELECT DISTINCT kode_wilayah FROM wilayah WHERE kode_wilayah <> '' ORDER BY kode_wilayah ASC")->fetchAll(PDO::FETCH_COLUMN);
+if ($hasWilayahTable && $wilayahCol !== null) {
+    $sqlW = "SELECT DISTINCT `{$wilayahCol}` FROM wilayah WHERE `{$wilayahCol}` IS NOT NULL AND TRIM(`{$wilayahCol}`) <> ''";
+    $paramW = [];
+    if (!$isSuperScope && $scopeWilId > 0 && $hasWilayahIdCol) {
+        $sqlW .= " AND id = ?";
+        $paramW[] = $scopeWilId;
+    }
+    $sqlW .= " ORDER BY `{$wilayahCol}` ASC";
+    $stW = $pdo->prepare($sqlW);
+    $stW->execute($paramW);
+    $rowsW = $stW->fetchAll(PDO::FETCH_COLUMN);
     if (!empty($rowsW)) {
         $daftarWilayah = array_values(array_unique(array_map('normalizeWilayah', $rowsW)));
     }
@@ -410,21 +546,37 @@ if ($hasWilayahTable) {
     if ($hasUserLokasiWilayahCol) {
         $rowsW = array_merge($rowsW, $pdo->query("SELECT DISTINCT wilayah FROM user_lokasi WHERE wilayah IS NOT NULL AND wilayah <> ''")->fetchAll(PDO::FETCH_COLUMN));
     }
-    if (tableExists($pdo, 'activities')) {
+    if ($hasActivitiesWilCol) {
         $rowsW = array_merge($rowsW, $pdo->query("SELECT DISTINCT wilayah FROM activities WHERE wilayah IS NOT NULL AND wilayah <> ''")->fetchAll(PDO::FETCH_COLUMN));
     }
     if (!empty($rowsW)) {
         $daftarWilayah = array_values(array_unique(array_map('normalizeWilayah', $rowsW)));
     }
 }
+if (!$isSuperScope && $scopeWilKode !== '' && !in_array($scopeWilKode, $daftarWilayah, true)) {
+    array_unshift($daftarWilayah, $scopeWilKode);
+}
 
 $rawLokasi = [];
-if ($hasKasbunLokasiTable) {
-    $rawLokasi = array_merge($rawLokasi, $pdo->query("SELECT DISTINCT lokasi FROM kasbun_lokasi WHERE lokasi IS NOT NULL AND lokasi <> ''")->fetchAll(PDO::FETCH_COLUMN));
+if ($hasActivitiesWilCol) {
+    $sqlL = "SELECT DISTINCT lokasi FROM activities WHERE lokasi IS NOT NULL AND TRIM(lokasi) <> ''";
+    $paramL = [];
+    if (!$isSuperScope && $scopeWilId > 0 && $hasActivitiesWilIdCol) {
+        $sqlL .= " AND wilayah_id = ?";
+        $paramL[] = $scopeWilId;
+    } elseif (!$isSuperScope && $scopeWilKode !== '') {
+        $sqlL .= " AND UPPER(TRIM(wilayah)) = ?";
+        $paramL[] = $scopeWilKode;
+    }
+    $stL = $pdo->prepare($sqlL);
+    $stL->execute($paramL);
+    $rawLokasi = array_merge($rawLokasi, $stL->fetchAll(PDO::FETCH_COLUMN));
 }
-$rawLokasi = array_merge($rawLokasi, $pdo->query("SELECT DISTINCT lokasi FROM user_lokasi WHERE lokasi IS NOT NULL AND lokasi <> ''")->fetchAll(PDO::FETCH_COLUMN));
-if (tableExists($pdo, 'activities')) {
-    $rawLokasi = array_merge($rawLokasi, $pdo->query("SELECT DISTINCT lokasi FROM activities WHERE lokasi IS NOT NULL AND lokasi <> ''")->fetchAll(PDO::FETCH_COLUMN));
+if (empty($rawLokasi)) {
+    if ($hasKasbunLokasiTable) {
+        $rawLokasi = array_merge($rawLokasi, $pdo->query("SELECT DISTINCT lokasi FROM kasbun_lokasi WHERE lokasi IS NOT NULL AND lokasi <> ''")->fetchAll(PDO::FETCH_COLUMN));
+    }
+    $rawLokasi = array_merge($rawLokasi, $pdo->query("SELECT DISTINCT lokasi FROM user_lokasi WHERE lokasi IS NOT NULL AND lokasi <> ''")->fetchAll(PDO::FETCH_COLUMN));
 }
 
 $lokasiSet = [];
@@ -473,7 +625,7 @@ $aturUserId = (int) ($_GET['atur_lokasi'] ?? 0);
 $userAturLokasi = null;
 if ($aturUserId > 0) {
     foreach ($users as $u) {
-        if ((int) $u['id'] === $aturUserId) {
+        if ((int) $u['id'] === $aturUserId && strtolower(trim((string) $u['role'])) === 'kasbun') {
             $userAturLokasi = $u;
             break;
         }
@@ -488,7 +640,9 @@ foreach ($semuaLokasi as $lok) {
 
 renderGgfHeader(
     'Manajemen User & Pembagian Lokasi',
-    'Kelola akun Kasbun, wilayah kerja, dan hak akses lokasi secara responsif',
+    $isSuperScope
+        ? 'Mode Admin — Kelola akun Admin, Kawil, Kasbun, wilayah kerja, dan hak akses lokasi'
+        : 'Kelola akun Kasbun, wilayah kerja, dan hak akses lokasi secara responsif',
     'manajemen_user'
 );
 ?>
@@ -534,6 +688,7 @@ renderGgfHeader(
     .mu-form-group input, .mu-form-group select { width: 100%; border-radius: 999px; padding: 9px 14px; border: 1px solid var(--ggf-line); background: #fff; }
 
     .mu-badge { display: inline-flex; align-items: center; padding: 4px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+    .mu-badge-admin { background: #fef3c7; color: #78350f; border: 1px solid #f59e0b; }
     .mu-badge-kawil { background: var(--ggf-gold-soft); color: #5c4300; border: 1px solid #f2dc86; }
     .mu-badge-kasbun { background: var(--ggf-green-soft); color: var(--ggf-green-dark); border: 1px solid #cbe4d0; }
     .mu-badge-off { background: #f2f4f7; color: #667085; }
@@ -597,7 +752,6 @@ renderGgfHeader(
     .mu-modal-bg.open { display: flex; }
     .mu-modal-box { background: #fff; border-radius: 24px; max-width: 440px; width: 100%; padding: 22px; box-shadow: 0 24px 60px rgba(0,0,0,0.22); }
 
-    /* Modal konfirmasi hapus akun (disamakan dengan import.php) */
     .mu-confirm-backdrop {
         position: fixed;
         inset: 0;
@@ -609,9 +763,7 @@ renderGgfHeader(
         background: rgba(10, 22, 15, 0.58);
         backdrop-filter: blur(4px);
     }
-    .mu-confirm-backdrop.is-open {
-        display: flex;
-    }
+    .mu-confirm-backdrop.is-open { display: flex; }
     .mu-confirm-card {
         width: 100%;
         max-width: 430px;
@@ -628,68 +780,23 @@ renderGgfHeader(
         from { opacity: 0; transform: translateY(8px) scale(0.97); }
         to   { opacity: 1; transform: translateY(0) scale(1); }
     }
-    .mu-confirm-head {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        margin-bottom: 10px;
-    }
+    .mu-confirm-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
     .mu-confirm-icon {
-        width: 38px;
-        height: 38px;
-        border-radius: 999px;
-        display: grid;
-        place-items: center;
-        flex-shrink: 0;
-        background: #fbe8e5;
-        color: #9e3025;
-        border: 1px solid #f3c4bd;
-        font-weight: 800;
-        font-size: 16px;
+        width: 38px; height: 38px; border-radius: 999px; display: grid; place-items: center; flex-shrink: 0;
+        background: #fbe8e5; color: #9e3025; border: 1px solid #f3c4bd; font-weight: 800; font-size: 16px;
     }
-    .mu-confirm-title {
-        margin: 0;
-        font-size: 16px;
-        font-weight: 700;
-    }
-    .mu-confirm-msg {
-        margin: 0 0 18px;
-        font-size: 13.5px;
-        line-height: 1.55;
-        color: var(--ggf-muted, #55665c);
-        word-break: break-word;
-    }
-    .mu-confirm-msg strong {
-        color: var(--ggf-text, #16261c);
-    }
-    .mu-confirm-actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 10px;
-    }
+    .mu-confirm-title { margin: 0; font-size: 16px; font-weight: 700; }
+    .mu-confirm-msg { margin: 0 0 18px; font-size: 13.5px; line-height: 1.55; color: var(--ggf-muted, #55665c); word-break: break-word; }
+    .mu-confirm-msg strong { color: var(--ggf-text, #16261c); }
+    .mu-confirm-actions { display: flex; justify-content: flex-end; gap: 10px; }
     .mu-confirm-btn {
-        border-radius: 999px;
-        padding: 8px 18px;
-        font-size: 13px;
-        font-weight: 600;
-        cursor: pointer;
-        border: 1px solid var(--ggf-line, #cfd9d1);
-        background: transparent;
-        color: var(--ggf-text, #16261c);
+        border-radius: 999px; padding: 8px 18px; font-size: 13px; font-weight: 600; cursor: pointer;
+        border: 1px solid var(--ggf-line, #cfd9d1); background: transparent; color: var(--ggf-text, #16261c);
     }
-    .mu-confirm-btn:hover {
-        background: rgba(30, 126, 52, 0.08);
-    }
-    .mu-confirm-danger {
-        border: 0;
-        background: #9e3025;
-        color: #ffffff;
-    }
-    .mu-confirm-danger:hover {
-        background: #7f2219;
-    }
+    .mu-confirm-btn:hover { background: rgba(30, 126, 52, 0.08); }
+    .mu-confirm-danger { border: 0; background: #9e3025; color: #ffffff; }
+    .mu-confirm-danger:hover { background: #7f2219; }
 
-    /* Dark mode override untuk Manajemen User */
     :root[data-theme="dark"] .mu-wrap,
     body[data-theme="dark"] .mu-wrap,
     html.dark .mu-wrap,
@@ -703,42 +810,26 @@ renderGgfHeader(
         --mu-muted: #9eb3a5;
         color: var(--mu-text);
     }
-
     :root[data-theme="dark"] .mu-collapse,
     body[data-theme="dark"] .mu-collapse,
     html.dark .mu-collapse,
     body.dark .mu-collapse,
-    body.dark-mode .mu-collapse {
-        background: var(--mu-surface);
-        border-color: var(--mu-border);
-    }
-
+    body.dark-mode .mu-collapse { background: var(--mu-surface); border-color: var(--mu-border); }
     :root[data-theme="dark"] .mu-collapse-trigger,
     body[data-theme="dark"] .mu-collapse-trigger,
     html.dark .mu-collapse-trigger,
     body.dark .mu-collapse-trigger,
-    body.dark-mode .mu-collapse-trigger {
-        background: var(--mu-surface-2);
-        color: var(--mu-text);
-    }
-
+    body.dark-mode .mu-collapse-trigger { background: var(--mu-surface-2); color: var(--mu-text); }
     :root[data-theme="dark"] .mu-collapse-trigger:hover,
     body[data-theme="dark"] .mu-collapse-trigger:hover,
     html.dark .mu-collapse-trigger:hover,
     body.dark .mu-collapse-trigger:hover,
-    body.dark-mode .mu-collapse-trigger:hover {
-        background: var(--mu-surface-3);
-    }
-
+    body.dark-mode .mu-collapse-trigger:hover { background: var(--mu-surface-3); }
     :root[data-theme="dark"] .mu-collapse-body,
     body[data-theme="dark"] .mu-collapse-body,
     html.dark .mu-collapse-body,
     body.dark .mu-collapse-body,
-    body.dark-mode .mu-collapse-body {
-        background: var(--mu-surface);
-        border-top-color: var(--mu-border);
-    }
-
+    body.dark-mode .mu-collapse-body { background: var(--mu-surface); border-top-color: var(--mu-border); }
     :root[data-theme="dark"] .mu-pill,
     body[data-theme="dark"] .mu-pill,
     html.dark .mu-pill,
@@ -748,22 +839,12 @@ renderGgfHeader(
     body[data-theme="dark"] .mu-chip,
     html.dark .mu-chip,
     body.dark .mu-chip,
-    body.dark-mode .mu-chip {
-        background: var(--mu-surface-2);
-        border-color: var(--mu-border);
-        color: var(--mu-text);
-    }
-
+    body.dark-mode .mu-chip { background: var(--mu-surface-2); border-color: var(--mu-border); color: var(--mu-text); }
     :root[data-theme="dark"] .mu-chip.active,
     body[data-theme="dark"] .mu-chip.active,
     html.dark .mu-chip.active,
     body.dark .mu-chip.active,
-    body.dark-mode .mu-chip.active {
-        background: var(--ggf-green, #1f7a38);
-        border-color: var(--ggf-green, #1f7a38);
-        color: #ffffff;
-    }
-
+    body.dark-mode .mu-chip.active { background: var(--ggf-green, #1f7a38); border-color: var(--ggf-green, #1f7a38); color: #ffffff; }
     :root[data-theme="dark"] .mu-form-group input,
     :root[data-theme="dark"] .mu-form-group select,
     :root[data-theme="dark"] #cariLokasiInput,
@@ -778,12 +859,7 @@ renderGgfHeader(
     body.dark #cariLokasiInput,
     body.dark-mode .mu-form-group input,
     body.dark-mode .mu-form-group select,
-    body.dark-mode #cariLokasiInput {
-        background: #0d1811;
-        color: var(--mu-text);
-        border-color: var(--mu-border);
-    }
-
+    body.dark-mode #cariLokasiInput { background: #0d1811; color: var(--mu-text); border-color: var(--mu-border); }
     :root[data-theme="dark"] .mu-blok-card,
     :root[data-theme="dark"] .mu-lok-item,
     :root[data-theme="dark"] .mu-modal-box,
@@ -808,19 +884,12 @@ renderGgfHeader(
     body.dark-mode .mu-lok-item,
     body.dark-mode .mu-modal-box,
     body.dark-mode .mu-table-wrap,
-    body.dark-mode .mu-confirm-card {
-        background: var(--mu-surface-2);
-        border-color: var(--mu-border);
-        color: var(--mu-text);
-    }
-
+    body.dark-mode .mu-confirm-card { background: var(--mu-surface-2); border-color: var(--mu-border); color: var(--mu-text); }
     :root[data-theme="dark"] .mu-confirm-msg,
     body[data-theme="dark"] .mu-confirm-msg,
     html.dark .mu-confirm-msg,
     body.dark .mu-confirm-msg,
-    body.dark-mode .mu-confirm-msg {
-        color: var(--mu-muted);
-    }
+    body.dark-mode .mu-confirm-msg { color: var(--mu-muted); }
     :root[data-theme="dark"] .mu-confirm-msg strong,
     body[data-theme="dark"] .mu-confirm-msg strong,
     html.dark .mu-confirm-msg strong,
@@ -830,30 +899,17 @@ renderGgfHeader(
     body[data-theme="dark"] .mu-confirm-btn,
     html.dark .mu-confirm-btn,
     body.dark .mu-confirm-btn,
-    body.dark-mode .mu-confirm-btn {
-        color: var(--mu-text);
-        border-color: var(--mu-border);
-    }
+    body.dark-mode .mu-confirm-btn { color: var(--mu-text); border-color: var(--mu-border); }
     :root[data-theme="dark"] .mu-confirm-icon,
     body[data-theme="dark"] .mu-confirm-icon,
     html.dark .mu-confirm-icon,
     body.dark .mu-confirm-icon,
-    body.dark-mode .mu-confirm-icon {
-        background: rgba(158, 48, 37, 0.25);
-        border-color: rgba(243, 196, 189, 0.3);
-        color: #fca5a5;
-    }
-
+    body.dark-mode .mu-confirm-icon { background: rgba(158, 48, 37, 0.25); border-color: rgba(243, 196, 189, 0.3); color: #fca5a5; }
     :root[data-theme="dark"] .mu-sticky-bar,
     body[data-theme="dark"] .mu-sticky-bar,
     html.dark .mu-sticky-bar,
     body.dark .mu-sticky-bar,
-    body.dark-mode .mu-sticky-bar {
-        background: rgba(18, 33, 23, 0.96);
-        border-color: var(--mu-border);
-        color: var(--mu-text);
-    }
-
+    body.dark-mode .mu-sticky-bar { background: rgba(18, 33, 23, 0.96); border-color: var(--mu-border); color: var(--mu-text); }
     :root[data-theme="dark"] .mu-table th,
     :root[data-theme="dark"] .mu-table td,
     body[data-theme="dark"] .mu-table th,
@@ -863,96 +919,58 @@ renderGgfHeader(
     body.dark .mu-table th,
     body.dark .mu-table td,
     body.dark-mode .mu-table th,
-    body.dark-mode .mu-table td {
-        border-bottom-color: var(--mu-border);
-    }
-
+    body.dark-mode .mu-table td { border-bottom-color: var(--mu-border); }
+    :root[data-theme="dark"] .mu-badge-admin,
+    body[data-theme="dark"] .mu-badge-admin,
+    html.dark .mu-badge-admin,
+    body.dark .mu-badge-admin,
+    body.dark-mode .mu-badge-admin { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); }
     :root[data-theme="dark"] .mu-badge-kawil,
     body[data-theme="dark"] .mu-badge-kawil,
     html.dark .mu-badge-kawil,
     body.dark .mu-badge-kawil,
-    body.dark-mode .mu-badge-kawil {
-        background: rgba(212, 160, 23, 0.18);
-        color: #f7d560;
-        border-color: rgba(212, 160, 23, 0.45);
-    }
-
+    body.dark-mode .mu-badge-kawil { background: rgba(212, 160, 23, 0.18); color: #f7d560; border-color: rgba(212, 160, 23, 0.45); }
     :root[data-theme="dark"] .mu-badge-kasbun,
     body[data-theme="dark"] .mu-badge-kasbun,
     html.dark .mu-badge-kasbun,
     body.dark .mu-badge-kasbun,
-    body.dark-mode .mu-badge-kasbun {
-        background: rgba(46, 160, 67, 0.2);
-        color: #8ee09c;
-        border-color: rgba(46, 160, 67, 0.45);
-    }
-
+    body.dark-mode .mu-badge-kasbun { background: rgba(46, 160, 67, 0.2); color: #8ee09c; border-color: rgba(46, 160, 67, 0.45); }
     :root[data-theme="dark"] .mu-badge-off,
     body[data-theme="dark"] .mu-badge-off,
     html.dark .mu-badge-off,
     body.dark .mu-badge-off,
-    body.dark-mode .mu-badge-off {
-        background: rgba(148, 163, 184, 0.16);
-        color: #cbd5e1;
-    }
-
+    body.dark-mode .mu-badge-off { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; }
     :root[data-theme="dark"] .mu-alert-ok,
     body[data-theme="dark"] .mu-alert-ok,
     html.dark .mu-alert-ok,
     body.dark .mu-alert-ok,
-    body.dark-mode .mu-alert-ok {
-        background: rgba(20, 91, 37, 0.35);
-        border-color: #2f7d43;
-        color: #a7f3b8;
-    }
-
+    body.dark-mode .mu-alert-ok { background: rgba(20, 91, 37, 0.35); border-color: #2f7d43; color: #a7f3b8; }
     :root[data-theme="dark"] .mu-alert-err,
     body[data-theme="dark"] .mu-alert-err,
     html.dark .mu-alert-err,
     body.dark .mu-alert-err,
-    body.dark-mode .mu-alert-err {
-        background: rgba(127, 29, 29, 0.35);
-        border-color: #b91c1c;
-        color: #fecaca;
-    }
-
+    body.dark-mode .mu-alert-err { background: rgba(127, 29, 29, 0.35); border-color: #b91c1c; color: #fecaca; }
     :root[data-theme="dark"] .mu-alert-warn,
     body[data-theme="dark"] .mu-alert-warn,
     html.dark .mu-alert-warn,
     body.dark .mu-alert-warn,
-    body.dark-mode .mu-alert-warn {
-        background: rgba(120, 53, 15, 0.35);
-        border-color: #b45309;
-        color: #fde68a;
-    }
-
+    body.dark-mode .mu-alert-warn { background: rgba(120, 53, 15, 0.35); border-color: #b45309; color: #fde68a; }
     :root[data-theme="dark"] .mu-alert-info,
     body[data-theme="dark"] .mu-alert-info,
     html.dark .mu-alert-info,
     body.dark .mu-alert-info,
-    body.dark-mode .mu-alert-info {
-        background: rgba(30, 58, 138, 0.35);
-        border-color: #3b82f6;
-        color: #bfdbfe;
-    }
-
+    body.dark-mode .mu-alert-info { background: rgba(30, 58, 138, 0.35); border-color: #3b82f6; color: #bfdbfe; }
     :root[data-theme="dark"] .mu-row-edited td,
     body[data-theme="dark"] .mu-row-edited td,
     html.dark .mu-row-edited td,
     body.dark .mu-row-edited td,
-    body.dark-mode .mu-row-edited td {
-        background: rgba(46, 160, 67, 0.22) !important;
-    }
-
+    body.dark-mode .mu-row-edited td { background: rgba(46, 160, 67, 0.22) !important; }
     @media (max-width: 768px) {
         :root[data-theme="dark"] .mu-table tr,
         body[data-theme="dark"] .mu-table tr,
         html.dark .mu-table tr,
         body.dark .mu-table tr,
-        body.dark-mode .mu-table tr {
-            background: var(--mu-surface-2);
-            border-color: var(--mu-border);
-        }
+        body.dark-mode .mu-table tr { background: var(--mu-surface-2); border-color: var(--mu-border); }
     }
 </style>
 
@@ -979,7 +997,7 @@ renderGgfHeader(
         </button>
         <div class="mu-collapse-body">
             <p style="margin:0 0 12px;font-size:12.5px;color:var(--ggf-muted);">
-                Buat akun Kasbun baru & tentukan wilayahnya sebelum mengatur lokasi.
+                Buat akun Kasbun, Kawil,<?= $isSuperScope ? ' atau Admin' : '' ?> &amp; tentukan wilayahnya sebelum mengatur lokasi.
             </p>
             <form method="post">
                 <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
@@ -1007,13 +1025,17 @@ renderGgfHeader(
                     </div>
                     <div class="mu-form-group">
                         <label>Jabatan / Keterangan</label>
-                        <input type="text" name="jabatan" value="Kasbun Area 4 — AW02" required>
+                        <?php $defaultWilJabatan = $daftarWilayah[0] ?? ($scopeWilKode !== '' ? $scopeWilKode : 'AW02'); ?>
+                        <input type="text" name="jabatan" value="Kasbun Area — <?= h($defaultWilJabatan) ?>" required>
                     </div>
                     <div class="mu-form-group">
                         <label>Role Akses</label>
                         <select name="role">
                             <option value="kasbun" selected>Kasbun (Akses Terbatas Sesuai Lokasi)</option>
                             <option value="kawil">Kawil (Akses Penuh Semua Lokasi)</option>
+                            <?php if ($isSuperScope): ?>
+                                <option value="admin">Admin (Kelola User &amp; Akses Sistem)</option>
+                            <?php endif; ?>
                         </select>
                     </div>
                     <div class="mu-form-group">
@@ -1032,7 +1054,7 @@ renderGgfHeader(
     <div class="ggf-card">
         <div class="mu-toolbar">
             <div>
-                <h3 style="margin:0 0 3px;font-size:17px;">Daftar Pengguna & Hak Akses Lokasi</h3>
+                <h3 style="margin:0 0 3px;font-size:17px;">Daftar Pengguna &amp; Hak Akses Lokasi</h3>
                 <p style="margin:0;font-size:12.5px;color:var(--ggf-muted);">Klik <strong>Atur Lokasi</strong> pada baris Kasbun untuk mengubah pembagian wilayah kerja.</p>
             </div>
             <div class="mu-stats">
@@ -1045,7 +1067,7 @@ renderGgfHeader(
             <table class="mu-table">
                 <thead>
                     <tr>
-                        <th>Nama & Username</th>
+                        <th>Nama &amp; Username</th>
                         <th>Role</th>
                         <th>Jumlah Lokasi</th>
                         <th>Status</th>
@@ -1053,7 +1075,11 @@ renderGgfHeader(
                     </tr>
                 </thead>
                 <tbody>
-                    <?php foreach ($users as $u): ?>
+                    <?php foreach ($users as $u):
+                        $roleRow = strtolower(trim((string) ($u['role'] ?? 'kasbun')));
+                        $isRowAdmin = isAdminRole($roleRow);
+                        $isRowKawil = ($roleRow === 'kawil');
+                    ?>
                         <tr class="<?= ((int) $u['id'] === $editedUserId) ? 'mu-row-edited' : '' ?>">
                             <td data-label="Pengguna">
                                 <div>
@@ -1062,14 +1088,18 @@ renderGgfHeader(
                                 </div>
                             </td>
                             <td data-label="Role">
-                                <?php if ($u['role'] === 'kawil'): ?>
+                                <?php if ($isRowAdmin): ?>
+                                    <span class="mu-badge mu-badge-admin">ADMIN</span>
+                                <?php elseif ($isRowKawil): ?>
                                     <span class="mu-badge mu-badge-kawil">KAWIL (Semua)</span>
                                 <?php else: ?>
                                     <span class="mu-badge mu-badge-kasbun">KASBUN</span>
                                 <?php endif; ?>
                             </td>
                             <td data-label="Lokasi">
-                                <?php if ($u['role'] === 'kawil'): ?>
+                                <?php if ($isRowAdmin): ?>
+                                    <span style="color:var(--ggf-muted);font-size:12.5px;">Manajemen Sistem</span>
+                                <?php elseif ($isRowKawil): ?>
                                     <span style="color:var(--ggf-muted);font-size:12.5px;">Semua (<?= count($semuaLokasi) ?>)</span>
                                 <?php else: ?>
                                     <strong><?= (int) $u['total_lokasi'] ?></strong> lokasi
@@ -1084,7 +1114,7 @@ renderGgfHeader(
                             </td>
                             <td data-label="Aksi">
                                 <div class="mu-actions">
-                                    <?php if ($u['role'] === 'kasbun'): ?>
+                                    <?php if ($roleRow === 'kasbun'): ?>
                                         <a href="?atur_lokasi=<?= (int) $u['id'] ?>#panel-lokasi" class="ggf-btn ggf-btn-primary mu-btn-sm">
                                             Atur Lokasi
                                         </a>
@@ -1096,6 +1126,7 @@ renderGgfHeader(
                                                 "username" => $u["username"],
                                                 "nama_lengkap" => $u["nama_lengkap"],
                                                 "jabatan" => $u["jabatan"],
+                                                "role" => $roleRow,
                                                 "is_active" => (int) $u["is_active"],
                                             ], JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>
                                         Edit
@@ -1212,7 +1243,7 @@ renderGgfHeader(
 
 <div class="mu-modal-bg" id="modalEditUser">
     <div class="mu-modal-box">
-        <h3 style="margin:0 0 14px;font-size:17px;">Edit Username, Nama & Password</h3>
+        <h3 style="margin:0 0 14px;font-size:17px;">Edit Username, Nama &amp; Password</h3>
         <form method="post">
             <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
             <input type="hidden" name="aksi" value="edit_user">
@@ -1230,6 +1261,16 @@ renderGgfHeader(
                 <label>Jabatan / Keterangan</label>
                 <input type="text" name="jabatan" id="edit_jabatan" required>
             </div>
+            <?php if ($isSuperScope): ?>
+            <div class="mu-form-group">
+                <label>Role Akses</label>
+                <select name="role" id="edit_role">
+                    <option value="kasbun">Kasbun</option>
+                    <option value="kawil">Kawil</option>
+                    <option value="admin">Admin</option>
+                </select>
+            </div>
+            <?php endif; ?>
             <div class="mu-form-group">
                 <label>Password Baru (Kosongkan jika tidak diganti)</label>
                 <input type="password" name="password_baru" placeholder="Isi password baru...">
@@ -1297,6 +1338,11 @@ function bukaModalEdit(data) {
     document.getElementById('edit_username').value = data.username || '';
     document.getElementById('edit_nama_lengkap').value = data.nama_lengkap || '';
     document.getElementById('edit_jabatan').value = data.jabatan || '';
+    const roleEl = document.getElementById('edit_role');
+    if (roleEl) {
+        const r = (data.role || 'kasbun').toLowerCase();
+        roleEl.value = ['admin', 'kawil', 'kasbun'].includes(r) ? r : 'kasbun';
+    }
     document.getElementById('edit_is_active').checked = (data.is_active === 1);
     document.getElementById('modalEditUser').classList.add('open');
 }

@@ -45,36 +45,37 @@ function resolveWilayahAktifId(PDO $pdo): int {
         @session_start();
     }
     $user = $_SESSION['user_login'] ?? [];
-    $userWilId = isset($user['wilayah_id']) && is_numeric($user['wilayah_id']) ? (int) $user['wilayah_id'] : 0;
-
-    if (userBisaLintasWilayah()) {
-        $req = $_GET['wilayah_id'] ?? $_POST['wilayah_id'] ?? ($_SESSION['aktif_wilayah_id'] ?? null);
-        if (is_numeric($req)) {
-            $id = (int) $req;
-            if ($id >= 1 && $id <= 7) {
-                $_SESSION['aktif_wilayah_id'] = $id;
-                return $id;
-            }
-        }
-    }
+    $userWilId = (isset($user['wilayah_id']) && is_numeric($user['wilayah_id']))
+        ? (int) $user['wilayah_id']
+        : 0;
 
     if ($userWilId >= 1 && $userWilId <= 7) {
+        if (userBisaLintasWilayah()) {
+            $req = $_GET['wilayah_id'] ?? $_POST['wilayah_id'] ?? ($_SESSION['aktif_wilayah_id'] ?? null);
+            if (is_numeric($req)) {
+                $id = (int) $req;
+                if ($id >= 1 && $id <= 7) {
+                    $_SESSION['aktif_wilayah_id'] = $id;
+                    return $id;
+                }
+            }
+        }
         return $userWilId;
     }
 
-    // Fallback aman untuk sesi lokal yang belum menyetel wilayah_id
-    return 2;
+    // Fallback hanya jika akun di sesi benar-benar belum punya wilayah_id valid
+    return 0;
 }
 
 function normalisasiFilterWilayah(?string $wilayahInput, int $wilayahAktifId): ?int {
     $v = strtoupper(trim((string) $wilayahInput));
     if ($v === '' || $v === 'AP1' || $v === 'SEMUA WILAYAH') {
-        return null; // ikuti scope wilayah aktif / agregat sesuai role
+        return null;
     }
     if (preg_match('/^A?W0?([1-7])$/', $v, $m)) {
         return (int) $m[1];
     }
-    return $wilayahAktifId;
+    return $wilayahAktifId > 0 ? $wilayahAktifId : null;
 }
 
 function roleUserAktif(): string {
@@ -96,10 +97,14 @@ function ambilLokasiKasbunAktif(PDO $pdo): array {
     $user = $_SESSION['user_login'] ?? [];
     $lokasi = [];
 
-    if (!empty($user['lokasi']) && is_array($user['lokasi'])) {
-        foreach ($user['lokasi'] as $lk) {
-            $v = strtoupper(trim((string) $lk));
-            if ($v !== '') $lokasi[$v] = true;
+    foreach (['lokasi', 'lokasi_diizinkan'] as $key) {
+        if (!empty($user[$key]) && is_array($user[$key])) {
+            foreach ($user[$key] as $lk) {
+                $v = strtoupper(trim((string) $lk));
+                if ($v !== '') {
+                    $lokasi[$v] = true;
+                }
+            }
         }
     }
 
@@ -112,7 +117,9 @@ function ambilLokasiKasbunAktif(PDO $pdo): array {
             $st->execute([$kasbunId]);
             foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $v) {
                 $v = strtoupper(trim((string) $v));
-                if ($v !== '') $lokasi[$v] = true;
+                if ($v !== '') {
+                    $lokasi[$v] = true;
+                }
             }
         }
         if (empty($lokasi) && $userId > 0) {
@@ -120,7 +127,9 @@ function ambilLokasiKasbunAktif(PDO $pdo): array {
             $st->execute([$userId]);
             foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $v) {
                 $v = strtoupper(trim((string) $v));
-                if ($v !== '') $lokasi[$v] = true;
+                if ($v !== '') {
+                    $lokasi[$v] = true;
+                }
             }
         }
     } catch (Throwable $e) {
@@ -136,6 +145,14 @@ function ambilLokasiKasbunAktif(PDO $pdo): array {
  */
 function buildScopeWilayahWhere(PDO $pdo, string $aliasActivities = 'a', string $prefixParam = 'scope_w'): array {
     $wilayahId = resolveWilayahAktifId($pdo);
+    if ($wilayahId < 1 || $wilayahId > 7) {
+        return [
+            'sql' => '1 = 0',
+            'params' => [],
+            'wilayah_id' => 0,
+        ];
+    }
+
     $params = [":{$prefixParam}" => $wilayahId];
     $parts = ["{$aliasActivities}.wilayah_id = :{$prefixParam}"];
 
