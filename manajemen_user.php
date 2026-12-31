@@ -215,6 +215,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $wilayahFinal   = $wilayahBaruRaw !== '' ? normalizeWilayah($wilayahBaruRaw) : $wilayahPilih;
 
             $jabatanInput = trim($_POST['jabatan'] ?? '');
+            if ($jabatanInput === '__custom__') {
+                $jabatanInput = trim((string) ($_POST['jabatan_custom'] ?? ''));
+            }
             $password     = (string) ($_POST['password'] ?? '');
             $roleInput    = strtolower(trim((string) ($_POST['role'] ?? 'kasbun')));
 
@@ -236,8 +239,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ? $jabatanInput
                 : (in_array($role, ['admin', 'superuser'], true) ? 'Super Admin' : ($role === 'kawil' ? "Kawil — {$wilayahFinal}" : "Kasbun — {$wilayahFinal}"));
 
-            if ($username === '' || $namaLengkap === '' || strlen($password) < 4) {
-                throw new RuntimeException('Username, Nama Lengkap, dan Password (minimal 4 karakter) wajib diisi.');
+            if ($username === '' || $namaLengkap === '' || $jabatanInput === '' || strlen($password) < 4) {
+                throw new RuntimeException('Username, nama lengkap, jabatan, dan password minimal 4 karakter wajib diisi.');
             }
 
             $cek = $pdo->prepare("SELECT COUNT(*) FROM users WHERE username = ?");
@@ -1011,11 +1014,11 @@ renderGgfHeader(
                 <div class="mu-form-grid">
                     <div class="mu-form-group">
                         <label>Username Login</label>
-                        <input type="text" name="username" placeholder="Contoh: kasbun4" required>
+                        <input type="text" name="username" placeholder="mis. kawil1@gg-foods.com" autocomplete="off" required>
                     </div>
                     <div class="mu-form-group">
                         <label>Nama Lengkap</label>
-                        <input type="text" name="nama_lengkap" placeholder="Contoh: Ahmad Fauzi" required>
+                        <input type="text" name="nama_lengkap" placeholder="nama lengkap" required>
                     </div>
                     <div class="mu-form-group">
                         <label>Wilayah Kerja</label>
@@ -1027,12 +1030,12 @@ renderGgfHeader(
                     </div>
                     <div class="mu-form-group">
                         <label>Tambah Wilayah Baru (Opsional)</label>
-                        <input type="text" name="wilayah_baru" placeholder="Contoh: AP1">
+                        <input type="text" name="wilayah_baru" placeholder="mis. AW01">
                     </div>
                     <div class="mu-form-group">
                         <label>Jabatan / Keterangan</label>
-                        <?php $defaultWilJabatan = $daftarWilayah[0] ?? ($scopeWilKode !== '' ? $scopeWilKode : 'AW02'); ?>
-                        <input type="text" name="jabatan" value="Kasbun Area — <?= h($defaultWilJabatan) ?>" required>
+                        <select name="jabatan" id="jabatanBaru" required></select>
+                        <input type="text" name="jabatan_custom" id="jabatanCustom" placeholder="Tulis jabatan atau keterangan" style="display:none;margin-top:8px;">
                     </div>
                     <div class="mu-form-group">
                         <label>Role Akses</label>
@@ -1340,6 +1343,44 @@ function toggleTambahAkun(forceState) {
         box.classList.toggle('open');
     }
 }
+function initJabatanBaru() {
+    const roleSelect = document.querySelector('#boxTambahAkun select[name="role"]');
+    const wilayahSelect = document.querySelector('#boxTambahAkun select[name="wilayah"]');
+    const jabatanSelect = document.getElementById('jabatanBaru');
+    const customInput = document.getElementById('jabatanCustom');
+    if (!roleSelect || !wilayahSelect || !jabatanSelect || !customInput) return;
+
+    function refresh() {
+        const role = roleSelect.value;
+        const wilayah = wilayahSelect.value || 'AW02';
+        let labels;
+        if (role === 'superuser') {
+            labels = ['Super Admin'];
+        } else if (role === 'admin') {
+            labels = ['Administrator Sistem'];
+        } else if (role === 'kawil') {
+            labels = [`Kawil — ${wilayah}`, `Kepala Wilayah — ${wilayah}`];
+        } else {
+            labels = [`Kasbun Area — ${wilayah}`, `Mandor Lapangan — ${wilayah}`, `Asisten Lapangan — ${wilayah}`, `Staf Estate — ${wilayah}`];
+        }
+        jabatanSelect.replaceChildren(...labels.map(label => new Option(label, label)));
+        jabatanSelect.add(new Option('Jabatan / keterangan lainnya…', '__custom__'));
+        syncCustomInput();
+    }
+
+    function syncCustomInput() {
+        const customSelected = jabatanSelect.value === '__custom__';
+        customInput.style.display = customSelected ? '' : 'none';
+        customInput.required = customSelected;
+        if (!customSelected) customInput.value = '';
+    }
+
+    roleSelect.addEventListener('change', refresh);
+    wilayahSelect.addEventListener('change', refresh);
+    jabatanSelect.addEventListener('change', syncCustomInput);
+    refresh();
+}
+initJabatanBaru();
 function bukaModalEdit(data) {
     document.getElementById('edit_user_id').value = data.id;
     document.getElementById('edit_username').value = data.username || '';
